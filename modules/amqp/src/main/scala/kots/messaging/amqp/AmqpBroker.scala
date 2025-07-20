@@ -354,10 +354,13 @@ private final class AmqpBroker[F[_]](
             F.raiseError(CapabilityUnsupported(Capability.LeaseExtension))
         }
     }
+  /** Reads a pushed delivery. A header with no value is read as absent. */
   private def envelopeOf(pushed: Pushed): Envelope[Array[Byte]] = {
     val headers = Option(pushed.properties.getHeaders)
       .fold(Map.empty[String, String])(
-        _.asScala.view.map { case (name, value) => name -> value.toString }.toMap
+        _.asScala.view
+          .collect { case (name, value) if value != null => name -> value.toString }
+          .toMap
       )
     val attempt = headers.get(attemptHeader).flatMap(_.toIntOption).getOrElse(1)
     val id = Option(pushed.properties.getMessageId).getOrElse(pushed.tag.toString)
