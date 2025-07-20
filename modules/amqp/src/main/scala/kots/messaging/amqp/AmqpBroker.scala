@@ -259,17 +259,25 @@ private final class AmqpBroker[F[_]](
             destination.name,
             false,
             new DefaultConsumer(channel) {
+
+              /** A delivery arriving as this consumer closes is left unsettled
+                * for the broker to send again, rather than raised out of a
+                * callback the client answers by closing the channel. */
               override def handleDelivery(
                 consumerTag: String,
                 envelope: com.rabbitmq.client.Envelope,
                 properties: AMQP.BasicProperties,
                 body: Array[Byte],
               ): Unit =
-                dispatcher.unsafeRunAndForget(
-                  arrivals.offer(
-                    Pushed(envelope.getDeliveryTag, envelope.isRedeliver, properties, body)
+                try
+                  dispatcher.unsafeRunAndForget(
+                    arrivals.offer(
+                      Pushed(envelope.getDeliveryTag, envelope.isRedeliver, properties, body)
+                    )
                   )
-                )
+                catch {
+                  case _: IllegalStateException => ()
+                }
             },
           )
         )
