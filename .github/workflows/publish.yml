@@ -45,7 +45,7 @@ jobs:
           RELEASE: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           if [ -n "$RELEASE" ]; then
-            sbt -batch coverageOff "set every version := \"${RELEASE#v}\"" +publish +kafka/publish +amqp/publish +sqs/publish +jms/publish +prometheus/publish
+            sbt -batch "set every coverageEnabled := false" "set every version := \"${RELEASE#v}\"" +publish +kafka/publish +amqp/publish +sqs/publish +jms/publish +prometheus/publish
           else
-            sbt -batch coverageOff +publish +kafka/publish +amqp/publish +sqs/publish +jms/publish +prometheus/publish
+            sbt -batch "set every coverageEnabled := false" +publish +kafka/publish +amqp/publish +sqs/publish +jms/publish +prometheus/publish
           fi
