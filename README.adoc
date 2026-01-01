@@ -1,0 +1,5 @@
+= kots-messaging
+
+Provider-agnostic message-queue library on Cats and Cats Effect, cross-built for Scala 2.13 and 3. One algebra in `core`; every broker is an adapter over it.
+
+License: LGPL-3.0-or-later
