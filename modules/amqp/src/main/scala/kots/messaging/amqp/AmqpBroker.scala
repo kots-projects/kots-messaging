@@ -393,19 +393,11 @@ private final class AmqpBroker[F[_]](
     )
   }
 
+  /** A return precedes its confirmation, so one read after it is enough. */
   private def unroutable(
     returned: AtomicReference[Option[AmqpPublishFailed]]
   ): F[Option[AmqpPublishFailed]] =
-    if (!settings.mandatory) F.pure(None)
-    else {
-      def poll(left: Int): F[Option[AmqpPublishFailed]] =
-        F.delay(returned.get).flatMap {
-          case found @ Some(_) => F.pure(found)
-          case None if left > 0 => F.sleep(100.millis) *> poll(left - 1)
-          case None => F.pure(None)
-        }
-      poll(5)
-    }
+    if (!settings.mandatory) F.pure(None) else F.delay(returned.get)
 
   private def publish(
     publisher: Confirming,
