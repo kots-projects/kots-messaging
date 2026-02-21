@@ -11,6 +11,7 @@ final class BackoffSuite extends CatsEffectSuite {
 
   test("the first attempt waits the initial delay") {
     assertEquals(policy.delay(1, 1.0), 1.second)
+    assertEquals(Backoff.none.delay(3, 0.5), Duration.Zero)
   }
 
   test("each further attempt grows by the factor") {
