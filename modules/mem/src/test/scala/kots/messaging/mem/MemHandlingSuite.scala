@@ -101,4 +101,31 @@ final class MemHandlingSuite extends CatsEffectSuite {
       } yield assertEquals(again.map(_.envelope.attempt), None)
     }
   }
+
+  test("a message keeps its original expiry through redeliveries") {
+    val expiring = ConsumerSettings.default.withLease(10.seconds).withBackoff(Backoff(1.second, 1.0, 1.second, 0.0))
+    TestControl.executeEmbed(
+      MemBroker.create[IO, String](Entropy.const[IO](1.0)).flatMap { broker =>
+        (
+          broker.producer(destination),
+          broker.consumer(destination, expiring),
+        ).tupled.use { case (producer, consumer) =>
+          for {
+            _ <- producer.send(Message.of("body").withProperties(MessageProperties.default.withExpiry(5.seconds)))
+            first <- consumer.receive
+            _ <- first.traverse_(_.reject)
+            _ <- IO.sleep(3.seconds)
+            second <- consumer.receive
+            _ <- second.traverse_(_.reject)
+            _ <- IO.sleep(3.seconds)
+            third <- consumer.receive
+          } yield {
+            assertEquals(first.map(_.envelope.attempt), Some(1))
+            assertEquals(second.map(_.envelope.attempt), Some(2))
+            assertEquals(third, None)
+          }
+        }
+      }
+    )
+  }
 }
