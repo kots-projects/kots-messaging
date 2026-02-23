@@ -5,6 +5,7 @@ import cats.effect.std.{Dispatcher, Mutex, Queue}
 import cats.syntax.all._
 import com.rabbitmq.client.{
   AMQP,
+  AlreadyClosedException,
   Channel,
   BlockedListener,
   ConfirmListener,
@@ -123,7 +124,9 @@ private final class AmqpBroker[F[_]](
   }
 
   private def channelResource: Resource[F, Channel] =
-    Resource.make(F.blocking(connection.createChannel()))(channel => F.blocking(channel.close()))
+    Resource.make(F.blocking(connection.createChannel()))(channel =>
+      F.blocking(if (channel.isOpen) channel.close()).recover { case _: AlreadyClosedException => () }
+    )
 
   private final class Confirming(
     val channel: Channel,
@@ -156,12 +159,19 @@ private final class AmqpBroker[F[_]](
         F.blocking {
           channel.addConfirmListener(new ConfirmListener {
             def handleAck(tag: Long, multiple: Boolean): Unit =
-              dispatcher.unsafeRunAndForget(publisher.settle(tag, multiple, Right(())))
+              settled(publisher.settle(tag, multiple, Right(())))
 
             def handleNack(tag: Long, multiple: Boolean): Unit =
-              dispatcher.unsafeRunAndForget(
-                publisher.settle(tag, multiple, Left("the broker refused the publish"))
-              )
+              settled(publisher.settle(tag, multiple, Left("the broker refused the publish")))
+
+            /** A confirmation arriving as this channel closes has no publish
+              * left to wait on, rather than raised out of a callback the
+              * client answers by closing the channel. */
+            private def settled(settle: F[Unit]): Unit =
+              try dispatcher.unsafeRunAndForget(settle)
+              catch {
+                case _: IllegalStateException => ()
+              }
           })
           channel.addReturnListener(new ReturnListener {
             def handleReturn(

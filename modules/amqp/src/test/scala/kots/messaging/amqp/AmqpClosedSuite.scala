@@ -29,4 +29,19 @@ final class AmqpClosedSuite extends AmqpSuite {
         .map(result => assert(result.isLeft, "a closed producer reported a publish"))
     }
   }
+
+  test("releasing a producer whose channel the broker closed does not fail") {
+    val destination = queue("broker-closed")
+    AmqpTestSupport.broker().use { broker =>
+      broker.admin.declare(Destination(s"${destination.name}.delay")) *>
+        broker
+          .producer(destination)
+          .use(_.sendAfter(Message.of("body"), 1.second).attempt)
+          .attempt
+          .map { result =>
+            assert(result.isRight, s"the release failed: $result")
+            assert(result.exists(_.isLeft), "a delay queue declared with other arguments was accepted")
+          }
+    }
+  }
 }
