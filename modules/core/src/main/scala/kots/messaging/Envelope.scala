@@ -5,5 +5,5 @@ final case class Envelope[A](
   id: MessageId,
   message: Message[A],
   attempt: Int,
-  redelivered: Boolean = false,
+  redelivered: Boolean,
 )

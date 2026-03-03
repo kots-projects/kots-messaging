@@ -104,7 +104,7 @@ private final class MemBroker[F[_], A](
             val id = MessageId((current.published + 1).toString)
             val visibleAt = if (delay > Duration.Zero) now + delay else now
             val pending = Pending(
-              Envelope(id, message, 1),
+              Envelope(id, message, 1, redelivered = false),
               visibleAt,
               message.properties.expiry.map(after => now + after),
             )

@@ -84,7 +84,12 @@ object Transcode {
     message: Message[A],
   ) extends Delivery[F, A] {
     val envelope: Envelope[A] =
-      Envelope(underlying.envelope.id, message, underlying.envelope.attempt)
+      Envelope(
+        underlying.envelope.id,
+        message,
+        underlying.envelope.attempt,
+        underlying.envelope.redelivered,
+      )
     val ack: F[Unit] = underlying.ack
     val reject: F[Unit] = underlying.reject
     val release: F[Unit] = underlying.release
