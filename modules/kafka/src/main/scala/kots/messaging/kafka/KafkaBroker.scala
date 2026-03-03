@@ -14,6 +14,7 @@ import org.apache.kafka.clients.admin.{
 import org.apache.kafka.clients.consumer.{ConsumerConfig, ConsumerRecord, KafkaConsumer, OffsetAndMetadata}
 import org.apache.kafka.clients.producer.{Callback, KafkaProducer, ProducerConfig, ProducerRecord, RecordMetadata}
 import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.errors.TopicExistsException
 import org.apache.kafka.common.header.internals.RecordHeader
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
 
@@ -25,6 +26,12 @@ import scala.jdk.CollectionConverters._
 
 /** Kafka adapter: acknowledgement is an offset commit, retry a republish. */
 object KafkaBroker {
+
+  private[kafka] def topicExists(error: Throwable): Boolean =
+    error match {
+      case _: TopicExistsException => true
+      case other                   => Option(other.getCause).exists(topicExists)
+    }
 
   private[kafka] val attemptHeader = "x-mq-attempt"
   private[kafka] val contentTypeHeader = "x-mq-content-type"
@@ -172,7 +179,7 @@ private final class KafkaBroker[F[_]](
           )
         )
         .void
-        .recover { case _: Throwable => () }
+        .recover { case error if topicExists(error) => () }
 
     def purge(destination: Destination): F[Option[Long]] =
       adminClient.use { client =>
