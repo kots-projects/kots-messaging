@@ -122,6 +122,7 @@ object KafkaBroker {
       priority = headers.get(priorityHeader).flatMap(_.toIntOption),
       persistent = true,
       expiry = None,
+      timestamp = Option(record.timestamp).filter(_ >= 0L).map(java.time.Instant.ofEpochMilli),
     )
     Envelope(
       MessageId(s"${record.topic}-${record.partition}-${record.offset}"),
@@ -153,6 +154,7 @@ private final class KafkaBroker[F[_]](
       Capability.DeadLetter,
       Capability.OrderingGroup,
       Capability.Topology,
+      Capability.Timestamp,
     )
 
   val events: BrokerEvents[F] = BrokerEvents.quiet[F]
@@ -410,6 +412,8 @@ private final class KafkaBroker[F[_]](
   ): F[MessageId] = {
     val record = new ProducerRecord[Array[Byte], Array[Byte]](
       destination.name,
+      null,
+      message.properties.timestamp.map(at => java.lang.Long.valueOf(at.toEpochMilli)).orNull,
       message.key.map(_.value.getBytes(UTF_8)).orNull,
       message.payload,
     )

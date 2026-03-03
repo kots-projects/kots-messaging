@@ -104,6 +104,26 @@ abstract class QueueContract extends CatsEffectSuite {
     }
   }
 
+  test("a message keeps its timestamp where the broker carries one") {
+    whenDeclared(Capability.Timestamp) { b =>
+      val destination = fresh
+      val sentAt = java.time.Instant.parse("2026-12-03T10:15:30Z")
+      for {
+        received <- b.consumer(destination, settings).use { consumer =>
+          for {
+            _ <- b
+              .producer(destination)
+              .use(
+                _.send(Message.of("dated").withProperties(MessageProperties.default.withTimestamp(sentAt))),
+              )
+            arrived <- CapabilityChecks.receiveWithin(consumer, 10.seconds)
+            _ <- arrived.traverse_(_.ack)
+          } yield arrived
+        }
+      } yield assertEquals(received.flatMap(_.envelope.message.properties.timestamp), Some(sentAt))
+    }
+  }
+
   test("a message past its expiry is never delivered where expiry is declared") {
     whenDeclared(Capability.Expiry) { b =>
       val destination = fresh

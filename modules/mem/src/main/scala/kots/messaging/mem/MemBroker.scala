@@ -59,6 +59,7 @@ private final class MemBroker[F[_], A](
       Capability.LeaseExtension,
       Capability.Topology,
       Capability.Expiry,
+      Capability.Timestamp,
     )
 
   val events: BrokerEvents[F] = BrokerEvents.quiet[F]
