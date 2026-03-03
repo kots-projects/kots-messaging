@@ -80,7 +80,7 @@ object Transcode {
   ): Delivery[F, A] = new Typed(underlying, message)
 
   private final class Typed[F[_], A](
-    val underlying: Delivery[F, Array[Byte]],
+    underlying: Delivery[F, Array[Byte]],
     message: Message[A],
   ) extends Delivery.Delegating[F, Array[Byte], A](underlying) {
     val envelope: Envelope[A] =
