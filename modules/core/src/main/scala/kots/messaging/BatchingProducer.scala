@@ -1,6 +1,6 @@
 package kots.messaging
 
-import cats.effect.kernel.{Deferred, Resource, Temporal}
+import cats.effect.kernel.{Deferred, Ref, Resource, Temporal}
 import cats.effect.std.{Queue, Supervisor}
 import cats.syntax.all._
 
@@ -18,25 +18,47 @@ object BatchingProducer {
       queue <- Resource.eval(
         Queue.bounded[F, Entry[F, A]](settings.batchSize * settings.parallelism),
       )
+      pending <- Resource.eval(F.ref(Pending.open[F]))
       supervisor <- Supervisor[F]
       gathering = new Gathering[F, A](producer, settings, entropy, queue, supervisor)
       _ <- Resource.eval(
         List.range(0, settings.parallelism).traverse_(_ => supervisor.supervise(gathering.loop)),
       )
-    } yield new Batching[F, A](producer, queue)
+      _ <- Resource.onFinalize(closing(pending))
+    } yield new Batching[F, A](producer, queue, pending)
+
+  private type Outcome[F[_]] = Deferred[F, Either[SendFailure, MessageId]]
 
   private[messaging] final case class Entry[F[_], A](
+    id: Long,
     message: Message[A],
     attempt: Int,
-    outcome: Deferred[F, Either[SendFailure, MessageId]],
+    outcome: Outcome[F],
   )
 
-  private final class Batching[F[_], A](producer: Producer[F, A], queue: Queue[F, Entry[F, A]])(implicit
-    F: Temporal[F],
-  ) extends Producer[F, A] {
+  private final case class Pending[F[_]](closed: Boolean, next: Long, held: Map[Long, Outcome[F]])
+
+  private object Pending {
+    def open[F[_]]: Pending[F] = Pending(closed = false, 0L, Map.empty)
+  }
+
+  private val closedFailure: SendFailure =
+    SendFailure.of(new IllegalStateException("the producer is closed"))
+
+  private def closing[F[_]](pending: Ref[F, Pending[F]])(implicit F: Temporal[F]): F[Unit] =
+    pending
+      .getAndUpdate(_.copy(closed = true))
+      .flatMap(_.held.values.toList.traverse_(_.complete(Left(closedFailure)).void))
+
+  private final class Batching[F[_], A](
+    producer: Producer[F, A],
+    queue: Queue[F, Entry[F, A]],
+    pending: Ref[F, Pending[F]],
+  )(implicit F: Temporal[F])
+      extends Producer[F, A] {
 
     def send(message: Message[A]): F[MessageId] =
-      offer(message).flatMap(_.outcome.get).flatMap {
+      awaited(offer(message)).flatMap {
         case Right(id)     => F.pure(id)
         case Left(failure) => F.raiseError[MessageId](SendRefused(failure))
       }
@@ -45,12 +67,33 @@ object BatchingProducer {
       producer.sendAfter(message, delay)
 
     def sendBatch(messages: List[Message[A]]): F[List[Either[SendFailure, MessageId]]] =
-      messages.traverse(offer).flatMap(_.traverse(_.outcome.get))
+      messages.traverse(offer).flatMap(_.traverse(entry => awaited(F.pure(entry))))
+
+    private def awaited(entry: F[Entry[F, A]]): F[Either[SendFailure, MessageId]] =
+      entry.flatMap(taken =>
+        F.guarantee(
+          taken.outcome.get,
+          pending.update(current => current.copy(held = current.held - taken.id)),
+        ),
+      )
 
     private def offer(message: Message[A]): F[Entry[F, A]] =
-      F.deferred[Either[SendFailure, MessageId]]
-        .map(Entry(message, 1, _))
-        .flatTap(queue.offer)
+      F.deferred[Either[SendFailure, MessageId]].flatMap { outcome =>
+        pending
+          .modify { current =>
+            val entry = Entry(current.next, message, 1, outcome)
+            if (current.closed) (current, (entry, false))
+            else
+              (
+                current.copy(next = current.next + 1, held = current.held + (entry.id -> outcome)),
+                (entry, true),
+              )
+          }
+          .flatMap {
+            case (entry, true)  => queue.offer(entry).as(entry)
+            case (entry, false) => outcome.complete(Left(closedFailure)).as(entry)
+          }
+      }
   }
 
   private final class Gathering[F[_], A](

@@ -2,6 +2,7 @@ package kots.messaging
 
 import cats.effect.IO
 import cats.effect.kernel.Ref
+import cats.effect.testkit.TestControl
 import cats.syntax.all._
 import munit.CatsEffectSuite
 
@@ -115,5 +116,51 @@ final class BatchingProducerSuite extends CatsEffectSuite {
         )
         .use(_.sendBatch(List(Message.of("body"))))
     } yield assertEquals(outcomes, List(Left(throttled)))
+  }
+}
+
+final class BatchingProducerCloseSuite extends CatsEffectSuite {
+
+  private val stuck: Producer[IO, String] =
+    new Producer[IO, String] {
+      def send(message: Message[String]): IO[MessageId] = IO.never
+      def sendAfter(message: Message[String], delay: FiniteDuration): IO[MessageId] = IO.never
+
+      def sendBatch(messages: List[Message[String]]): IO[List[Either[SendFailure, MessageId]]] =
+        IO.never
+    }
+
+  private val settings =
+    ProducerSettings.default.withBatchSize(5).withLinger(50.millis).withParallelism(1)
+
+  test("a publish in flight when the resource closes fails instead of waiting forever") {
+    TestControl.executeEmbed(
+      for {
+        allocated <- BatchingProducer
+          .resource(stuck, settings, Entropy.const[IO](1.0))
+          .allocated
+        (producer, release) = allocated
+        fiber <- producer.send(Message.of("body")).start
+        _ <- IO.sleep(1.second)
+        _ <- release
+        outcome <- fiber.join
+      } yield assert(
+        outcome.fold(false, error => error.isInstanceOf[SendRefused], _ => false),
+        outcome.toString,
+      ),
+    )
+  }
+
+  test("a publish after the resource closed fails at once") {
+    TestControl.executeEmbed(
+      for {
+        allocated <- BatchingProducer
+          .resource(stuck, settings, Entropy.const[IO](1.0))
+          .allocated
+        (producer, release) = allocated
+        _ <- release
+        result <- producer.send(Message.of("late")).attempt
+      } yield assert(result.left.exists(_.isInstanceOf[SendRefused]), result.toString),
+    )
   }
 }
