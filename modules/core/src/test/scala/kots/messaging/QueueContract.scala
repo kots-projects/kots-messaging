@@ -104,6 +104,24 @@ abstract class QueueContract extends CatsEffectSuite {
     }
   }
 
+  test("a message keeps its content encoding and one without stays without") {
+    withEndpoints { (producer, consumer) =>
+      for {
+        _ <- producer.send(
+          Message.of("zipped").withProperties(MessageProperties.default.withContentEncoding("gzip")),
+        )
+        _ <- producer.send(Message.of("plain"))
+        first <- CapabilityChecks.receiveWithin(consumer, 10.seconds)
+        _ <- first.traverse_(_.ack)
+        second <- CapabilityChecks.receiveWithin(consumer, 10.seconds)
+        _ <- second.traverse_(_.ack)
+      } yield {
+        assertEquals(first.flatMap(_.envelope.message.properties.contentEncoding), Some("gzip"))
+        assertEquals(second.flatMap(_.envelope.message.properties.contentEncoding), None)
+      }
+    }
+  }
+
   test("a message keeps its timestamp where the broker carries one") {
     whenDeclared(Capability.Timestamp) { b =>
       val destination = fresh

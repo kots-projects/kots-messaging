@@ -18,6 +18,7 @@ final case class MessageProperties(
   persistent: Boolean,
   expiry: Option[FiniteDuration],
   timestamp: Option[Instant] = None,
+  contentEncoding: Option[String] = None,
 ) {
   def withContentType(value: String): MessageProperties = copy(contentType = Some(value))
   def withCorrelationId(value: String): MessageProperties = copy(correlationId = Some(value))
@@ -26,6 +27,7 @@ final case class MessageProperties(
   def withPersistent(value: Boolean): MessageProperties = copy(persistent = value)
   def withExpiry(after: FiniteDuration): MessageProperties = copy(expiry = Some(after))
   def withTimestamp(at: Instant): MessageProperties = copy(timestamp = Some(at))
+  def withContentEncoding(value: String): MessageProperties = copy(contentEncoding = Some(value))
 }
 
 object MessageProperties {

@@ -47,6 +47,7 @@ object SqsBroker {
 
   private[sqs] val keyAttribute = "x-mq-key"
   private[sqs] val contentTypeAttribute = "x-mq-content-type"
+  private[sqs] val contentEncodingAttribute = "x-mq-content-encoding"
   private[sqs] val correlationAttribute = "x-mq-correlation-id"
   private[sqs] val replyToAttribute = "x-mq-reply-to"
   private[sqs] val priorityAttribute = "x-mq-priority"
@@ -56,6 +57,7 @@ object SqsBroker {
     Set(
       keyAttribute,
       contentTypeAttribute,
+      contentEncodingAttribute,
       correlationAttribute,
       replyToAttribute,
       priorityAttribute,
@@ -422,6 +424,7 @@ private final class SqsBroker[F[_]](
       .toMap
     val carried = MessageProperties(
       contentType = attributes.get(contentTypeAttribute).map(_.stringValue),
+      contentEncoding = attributes.get(contentEncodingAttribute).map(_.stringValue),
       correlationId = attributes.get(correlationAttribute).map(_.stringValue),
       replyTo = attributes.get(replyToAttribute).flatMap(value => Destination.parse(value.stringValue).toOption),
       priority = attributes.get(priorityAttribute).flatMap(_.stringValue.toIntOption),
@@ -451,6 +454,7 @@ private final class SqsBroker[F[_]](
     val carried = message.properties
     val described = List(
       carried.contentType.map(contentTypeAttribute -> _),
+      carried.contentEncoding.map(contentEncodingAttribute -> _),
       carried.correlationId.map(correlationAttribute -> _),
       carried.replyTo.map(destination => replyToAttribute -> destination.name),
       carried.priority.map(value => priorityAttribute -> value.toString),

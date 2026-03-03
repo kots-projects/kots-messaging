@@ -48,6 +48,7 @@ object JmsBroker {
   private[jms] val keyProperty = "x_mq_key"
   private[jms] val headerPrefix = "x_mq_h_"
   private[jms] val contentTypeProperty = "x_mq_content_type"
+  private[jms] val contentEncodingProperty = "x_mq_content_encoding"
 
   /** Property name for a header, so any header name is a valid identifier. */
   private[jms] def propertyOf(header: String): String =
@@ -274,6 +275,7 @@ private final class JmsBroker[F[_]](
     }.toMap
     val carried = MessageProperties(
       contentType = properties.get(contentTypeProperty),
+      contentEncoding = properties.get(contentEncodingProperty),
       correlationId = Option(message.getJMSCorrelationID),
       replyTo = Option(message.getJMSReplyTo).collect { case queue: jakarta.jms.Queue => queue.getQueueName }
         .flatMap(Destination.parse(_).toOption),
@@ -313,6 +315,7 @@ private final class JmsBroker[F[_]](
         body.setStringProperty(attemptProperty, attempt.toString)
         val carried = message.properties
         carried.contentType.foreach(body.setStringProperty(contentTypeProperty, _))
+        carried.contentEncoding.foreach(body.setStringProperty(contentEncodingProperty, _))
         carried.correlationId.foreach(body.setJMSCorrelationID)
         carried.replyTo.foreach(destination =>
           body.setJMSReplyTo(session.createQueue(destination.name))

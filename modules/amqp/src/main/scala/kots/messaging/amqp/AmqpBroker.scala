@@ -439,6 +439,7 @@ private final class AmqpBroker[F[_]](
     val id = Option(pushed.properties.getMessageId).getOrElse(pushed.tag.toString)
     val carried = MessageProperties(
       contentType = Option(pushed.properties.getContentType),
+      contentEncoding = Option(pushed.properties.getContentEncoding),
       correlationId = Option(pushed.properties.getCorrelationId),
       replyTo = Option(pushed.properties.getReplyTo).flatMap(Destination.parse(_).toOption),
       priority = Option(pushed.properties.getPriority).map(_.intValue),
@@ -482,7 +483,8 @@ private final class AmqpBroker[F[_]](
         .messageId(id)
         .headers(headers.asJava)
         .deliveryMode(if (carried.persistent) 2 else 1)
-      val described = carried.contentType.fold(builder)(builder.contentType)
+      val typed = carried.contentType.fold(builder)(builder.contentType)
+      val described = carried.contentEncoding.fold(typed)(typed.contentEncoding)
       val correlated = carried.correlationId.fold(described)(described.correlationId)
       val replied = carried.replyTo.fold(correlated)(destination => correlated.replyTo(destination.name))
       val prioritised =
