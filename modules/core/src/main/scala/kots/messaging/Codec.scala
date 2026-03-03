@@ -2,7 +2,10 @@ package kots.messaging
 
 import cats.Invariant
 
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets.UTF_8
+import scala.util.Try
 
 /** Codec between a typed payload and the bytes on the wire; decode parses. */
 trait Codec[A] {
@@ -33,6 +36,13 @@ object Codec {
   val utf8: Codec[String] =
     new Codec[String] {
       def encode(value: String): Array[Byte] = value.getBytes(UTF_8)
-      def decode(bytes: Array[Byte]): Either[CodecError, String] = Right(new String(bytes, UTF_8))
+      def decode(bytes: Array[Byte]): Either[CodecError, String] =
+        Try(
+          UTF_8.newDecoder
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString
+        ).toEither.left.map(_ => CodecError("not valid utf-8"))
     }
 }
