@@ -11,7 +11,7 @@ final case class ConsumerSettings(
   deadLetter: Option[Destination],
 ) {
   def withPrefetch(messages: Int): ConsumerSettings = copy(prefetch = messages max 1)
-  def withLease(duration: FiniteDuration): ConsumerSettings = copy(lease = duration)
+  def withLease(duration: FiniteDuration): ConsumerSettings = copy(lease = duration max 1.millisecond)
   def withMaxAttempts(attempts: Int): ConsumerSettings = copy(maxAttempts = attempts max 1)
   def withBackoff(policy: Backoff): ConsumerSettings = copy(backoff = policy)
   def withDeadLetter(destination: Destination): ConsumerSettings =
