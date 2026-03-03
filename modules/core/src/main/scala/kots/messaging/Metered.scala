@@ -62,20 +62,18 @@ object Metered {
     metrics: MqMetrics[F],
     receivedAt: FiniteDuration,
   )(implicit F: Monad[F], clock: Clock[F]): Delivery[F, A] =
-    new Delivery[F, A] {
+    new Delivery.Delegating[F, A, A](delivery) {
       val envelope: Envelope[A] = delivery.envelope
 
-      val ack: F[Unit] =
+      override def ack: F[Unit] =
         delivery.ack *>
           clock.monotonic.flatMap(now => metrics.timeToAck(now - receivedAt)) *>
           metrics.acknowledged
 
-      val reject: F[Unit] = delivery.reject *> metrics.rejected
+      override def reject: F[Unit] = delivery.reject *> metrics.rejected
 
-      val release: F[Unit] = delivery.release *> metrics.released
+      override def release: F[Unit] = delivery.release *> metrics.released
 
-      val deadLetter: F[Unit] = delivery.deadLetter *> metrics.deadLettered
-
-      def extend(by: FiniteDuration): F[Unit] = delivery.extend(by)
+      override def deadLetter: F[Unit] = delivery.deadLetter *> metrics.deadLettered
     }
 }
