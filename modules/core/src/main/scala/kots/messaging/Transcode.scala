@@ -33,6 +33,16 @@ object Transcode {
         underlying.ackAll(wrapped) *> other.traverse_(_.ack)
       }
 
+      def rejectAll(deliveries: List[Delivery[F, A]]): F[Unit] = {
+        val (wrapped, other) = split(deliveries)
+        underlying.rejectAll(wrapped) *> other.traverse_(_.reject)
+      }
+
+      def releaseAll(deliveries: List[Delivery[F, A]]): F[Unit] = {
+        val (wrapped, other) = split(deliveries)
+        underlying.releaseAll(wrapped) *> other.traverse_(_.release)
+      }
+
       def extendAll(deliveries: List[Delivery[F, A]], by: FiniteDuration): F[Unit] = {
         val (wrapped, other) = split(deliveries)
         underlying.extendAll(wrapped, by) *> other.traverse_(_.extend(by))

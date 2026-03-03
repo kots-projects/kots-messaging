@@ -332,6 +332,32 @@ abstract class QueueContract extends CatsEffectSuite {
     }
   }
 
+  test("a batch rejection returns every delivery in it") {
+    val bodies = List("one", "two", "three")
+    withEndpoints { (producer, consumer) =>
+      for {
+        _ <- bodies.traverse_(body => producer.send(Message.of(body)))
+        held <- CapabilityChecks.batchWithin(consumer, bodies.size, 30.seconds)
+        _ <- consumer.rejectAll(held)
+        again <- CapabilityChecks.batchWithin(consumer, bodies.size, 30.seconds)
+        _ <- consumer.ackAll(again)
+      } yield assertEquals(again.map(_.envelope.message.payload).sorted, bodies.sorted)
+    }
+  }
+
+  test("a batch release returns every delivery in it") {
+    val bodies = List("one", "two", "three")
+    withEndpoints { (producer, consumer) =>
+      for {
+        _ <- bodies.traverse_(body => producer.send(Message.of(body)))
+        held <- CapabilityChecks.batchWithin(consumer, bodies.size, 30.seconds)
+        _ <- consumer.releaseAll(held)
+        again <- CapabilityChecks.batchWithin(consumer, bodies.size, 30.seconds)
+        _ <- consumer.ackAll(again)
+      } yield assertEquals(again.map(_.envelope.message.payload).sorted, bodies.sorted)
+    }
+  }
+
   test("a delivery that came back says so") {
     withEndpoints { (producer, consumer) =>
       for {

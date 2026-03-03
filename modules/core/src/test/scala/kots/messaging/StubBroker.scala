@@ -15,6 +15,8 @@ object StubBroker {
     final case class AckAll(ids: List[MessageId]) extends Call
     final case class Reject(id: MessageId) extends Call
     final case class Release(id: MessageId) extends Call
+    final case class RejectAll(ids: List[MessageId]) extends Call
+    final case class ReleaseAll(ids: List[MessageId]) extends Call
     final case class DeadLetter(id: MessageId) extends Call
     final case class Extend(id: MessageId, by: FiniteDuration) extends Call
     final case class ExtendAll(ids: List[MessageId], by: FiniteDuration) extends Call
@@ -34,7 +36,9 @@ object StubBroker {
     held: Map[MessageId, Held[A]],
     parked: Vector[Envelope[A]],
     calls: Vector[Call],
-  )
+  ) {
+    def withCall(call: Call): State[A] = copy(calls = calls :+ call)
+  }
 
   def create[F[_], A](declared: Capabilities)(implicit F: Temporal[F]): F[Recording[F, A]] =
     F.ref(State[A](Vector.empty, 0L, Map.empty, Vector.empty, Vector.empty))
@@ -112,6 +116,24 @@ object StubBroker {
                 )
               }
 
+              def rejectAll(deliveries: List[Delivery[F, A]]): F[Unit] = {
+                val ids = deliveries.map(_.envelope)
+                state.update(current =>
+                  ids
+                    .foldLeft(current)((next, envelope) => rejected(next, envelope, settings))
+                    .withCall(Call.RejectAll(ids.map(_.id))),
+                )
+              }
+
+              def releaseAll(deliveries: List[Delivery[F, A]]): F[Unit] = {
+                val envelopes = deliveries.map(_.envelope)
+                state.update(current =>
+                  envelopes
+                    .foldLeft(current)((next, envelope) => released(next, envelope))
+                    .withCall(Call.ReleaseAll(envelopes.map(_.id))),
+                )
+              }
+
               def extendAll(deliveries: List[Delivery[F, A]], by: FiniteDuration): F[Unit] = {
                 val ids = deliveries.map(_.envelope.id)
                 state.update(current =>
@@ -125,6 +147,19 @@ object StubBroker {
               }
             })
 
+          private def rejected(
+            current: State[A],
+            taken: Envelope[A],
+            settings: ConsumerSettings,
+          ): State[A] = {
+            val settled = current.copy(held = current.held - taken.id)
+            if (taken.attempt >= settings.maxAttempts) settled.copy(parked = settled.parked :+ taken)
+            else settled.copy(queue = settled.queue :+ returning(taken))
+          }
+
+          private def released(current: State[A], taken: Envelope[A]): State[A] =
+            current.copy(held = current.held - taken.id, queue = current.queue :+ taken)
+
           private def returning(envelope: Envelope[A]): Envelope[A] =
             envelope.copy(attempt = envelope.attempt + 1, redelivered = true)
 
@@ -136,22 +171,9 @@ object StubBroker {
                   current.copy(held = current.held - taken.id, calls = current.calls :+ Call.Ack(taken.id)),
                 )
               val reject: F[Unit] =
-                state.update { current =>
-                  val settled = current.copy(
-                    held = current.held - taken.id,
-                    calls = current.calls :+ Call.Reject(taken.id),
-                  )
-                  if (taken.attempt >= settings.maxAttempts) settled.copy(parked = settled.parked :+ taken)
-                  else settled.copy(queue = settled.queue :+ returning(taken))
-                }
+                state.update(current => rejected(current, taken, settings).withCall(Call.Reject(taken.id)))
               val release: F[Unit] =
-                state.update(current =>
-                  current.copy(
-                    held = current.held - taken.id,
-                    queue = current.queue :+ taken,
-                    calls = current.calls :+ Call.Release(taken.id),
-                  ),
-                )
+                state.update(current => released(current, taken).withCall(Call.Release(taken.id)))
               val deadLetter: F[Unit] =
                 state.update(current =>
                   current.copy(

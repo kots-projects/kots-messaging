@@ -19,6 +19,10 @@ object Semantics {
 
       def ackAll(deliveries: List[Delivery[F, A]]): F[Unit] = deliveries.traverse_(_.ack)
 
+      def rejectAll(deliveries: List[Delivery[F, A]]): F[Unit] = deliveries.traverse_(_.reject)
+
+      def releaseAll(deliveries: List[Delivery[F, A]]): F[Unit] = deliveries.traverse_(_.release)
+
       def extendAll(deliveries: List[Delivery[F, A]], by: FiniteDuration): F[Unit] =
         deliveries.traverse_(_.extend(by))
 

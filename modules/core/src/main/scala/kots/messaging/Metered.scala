@@ -49,6 +49,20 @@ object Metered {
           others.traverse_(_.ack)
       }
 
+      def rejectAll(deliveries: List[Delivery[F, A]]): F[Unit] = {
+        val (metered, others) = split(deliveries)
+        underlying.rejectAll(metered.map(_.underlying)) *>
+          metered.traverse_(_.rejection) *>
+          others.traverse_(_.reject)
+      }
+
+      def releaseAll(deliveries: List[Delivery[F, A]]): F[Unit] = {
+        val (metered, others) = split(deliveries)
+        underlying.releaseAll(metered.map(_.underlying)) *>
+          metered.traverse_(_.releasing) *>
+          others.traverse_(_.release)
+      }
+
       def extendAll(deliveries: List[Delivery[F, A]], by: FiniteDuration): F[Unit] = {
         val (metered, others) = split(deliveries)
         underlying.extendAll(metered.map(_.underlying), by) *> others.traverse_(_.extend(by))
@@ -85,9 +99,13 @@ object Metered {
 
     override def ack: F[Unit] = delivery.ack *> acknowledge
 
-    override def reject: F[Unit] = delivery.reject *> metrics.rejected
+    def rejection: F[Unit] = metrics.rejected
 
-    override def release: F[Unit] = delivery.release *> metrics.released
+    def releasing: F[Unit] = metrics.released
+
+    override def reject: F[Unit] = delivery.reject *> rejection
+
+    override def release: F[Unit] = delivery.release *> releasing
 
     override def deadLetter: F[Unit] = delivery.deadLetter *> metrics.deadLettered
   }

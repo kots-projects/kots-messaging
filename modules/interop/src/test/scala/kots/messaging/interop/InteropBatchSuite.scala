@@ -28,3 +28,31 @@ final class InteropBatchSuite extends CatsEffectSuite {
     } yield assertEquals(outcome._2, List(StubBroker.Call.AckAll(outcome._1)))
   }
 }
+
+final class InteropBulkSettleSuite extends CatsEffectSuite {
+
+  private val destination = Names.destination("mapped-bulk");
+
+  test("rejecting and releasing through a mapped consumer is one call each") {
+    for {
+      broker <- StubBroker.create[IO, String](Capabilities.none)
+      outcome <- (
+        broker.producer(destination),
+        broker.consumer(destination, ConsumerSettings.default),
+      ).tupled.use { case (producer, consumer) =>
+        val mapped = MqInterop.consumerK(consumer)(FunctionK.id[IO])
+        for {
+          _ <- (1 to 4).toList.traverse_(n => producer.send(Message.of(n.toString)))
+          batch <- mapped.receiveBatch(4)
+          _ <- mapped.rejectAll(batch)
+          again <- mapped.receiveBatch(4)
+          _ <- mapped.releaseAll(again)
+          calls <- broker.calls
+        } yield (batch.map(_.envelope.id), calls)
+      }
+    } yield {
+      val (ids, calls) = outcome
+      assertEquals(calls, List(StubBroker.Call.RejectAll(ids), StubBroker.Call.ReleaseAll(ids)))
+    }
+  }
+}
