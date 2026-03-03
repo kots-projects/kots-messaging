@@ -1,6 +1,6 @@
 package kots.messaging
 
-import cats.effect.kernel.{Concurrent, Resource}
+import cats.effect.kernel.{Resource, Temporal}
 import cats.syntax.all._
 
 import scala.concurrent.duration.FiniteDuration
@@ -8,36 +8,67 @@ import scala.concurrent.duration.FiniteDuration
 /** Smallest broker the core can test its own wrappers against. */
 object StubBroker {
 
-  def create[F[_], A](declared: Capabilities)(implicit F: Concurrent[F]): F[Broker[F, A]] =
-    F.ref((Vector.empty[Envelope[A]], 0L))
+  /** What a caller asked the broker to do. */
+  sealed trait Call
+  object Call {
+    final case class Ack(id: MessageId) extends Call
+    final case class AckAll(ids: List[MessageId]) extends Call
+    final case class Reject(id: MessageId) extends Call
+    final case class Release(id: MessageId) extends Call
+    final case class DeadLetter(id: MessageId) extends Call
+    final case class Extend(id: MessageId, by: FiniteDuration) extends Call
+    final case class ExtendAll(ids: List[MessageId], by: FiniteDuration) extends Call
+  }
+
+  /** The stub, with the calls it received and the messages it parked. */
+  trait Recording[F[_], A] extends Broker[F, A] {
+    def calls: F[List[Call]]
+    def parked: F[List[Envelope[A]]]
+  }
+
+  private final case class Held[A](envelope: Envelope[A], lapsesAt: FiniteDuration)
+
+  private final case class State[A](
+    queue: Vector[Envelope[A]],
+    published: Long,
+    held: Map[MessageId, Held[A]],
+    parked: Vector[Envelope[A]],
+    calls: Vector[Call],
+  )
+
+  def create[F[_], A](declared: Capabilities)(implicit F: Temporal[F]): F[Recording[F, A]] =
+    F.ref(State[A](Vector.empty, 0L, Map.empty, Vector.empty, Vector.empty))
       .map(state =>
-        new Broker[F, A] {
+        new Recording[F, A] {
 
           val capabilities: Capabilities = declared
 
           val events: BrokerEvents[F] = BrokerEvents.quiet[F]
 
+          val calls: F[List[Call]] = state.get.map(_.calls.toList)
+
+          val parked: F[List[Envelope[A]]] = state.get.map(_.parked.toList)
+
           val admin: Admin[F] = new Admin[F] {
             def depth(destination: Destination): F[Option[Long]] =
-              state.get.map { case (queue, _) => Some(queue.size.toLong) }
+              state.get.map(current => Some(current.queue.size.toLong))
 
             def declare(destination: Destination): F[Unit] = F.unit
 
             def purge(destination: Destination): F[Option[Long]] =
-              state.modify { case (queue, published) =>
-                ((Vector.empty, published), Some(queue.size.toLong))
-              }
+              state.modify(current => (current.copy(queue = Vector.empty), Some(current.queue.size.toLong)))
 
             def delete(destination: Destination): F[Unit] =
-              state.update { case (_, published) => (Vector.empty, published) }
+              state.update(_.copy(queue = Vector.empty))
           }
 
           def producer(destination: Destination): Resource[F, Producer[F, A]] =
             Resource.pure(new Producer[F, A] {
               def send(message: Message[A]): F[MessageId] =
-                state.modify { case (queue, published) =>
-                  val id = MessageId((published + 1).toString)
-                  ((queue :+ Envelope(id, message, 1, redelivered = false), published + 1), id)
+                state.modify { current =>
+                  val id = MessageId((current.published + 1).toString)
+                  val envelope = Envelope(id, message, 1, redelivered = false)
+                  (current.copy(queue = current.queue :+ envelope, published = current.published + 1), id)
                 }
 
               def sendAfter(message: Message[A], delay: FiniteDuration): F[MessageId] =
@@ -60,32 +91,83 @@ object StubBroker {
                 receiveBatch(1).map(_.headOption)
 
               def receiveBatch(max: Int): F[List[Delivery[F, A]]] =
-                state
-                  .modify { case (queue, published) =>
-                    val taken = queue.take(max max 0)
-                    ((queue.drop(taken.size), published), taken.toList)
-                  }
-                  .map(_.map(delivery))
+                F.monotonic.flatMap { now =>
+                  state
+                    .modify { current =>
+                      val (lapsed, live) = current.held.partition { case (_, held) => held.lapsesAt <= now }
+                      val returned = lapsed.values.map(_.envelope).map(returning).toVector
+                      val room = (settings.prefetch - live.size) max 0
+                      val taken = (current.queue ++ returned).take((max max 0) min room)
+                      val rest = (current.queue ++ returned).drop(taken.size)
+                      val holding = taken.map(envelope => envelope.id -> Held(envelope, now + settings.lease))
+                      (current.copy(queue = rest, held = live ++ holding), taken.toList)
+                    }
+                    .map(_.map(delivery(_, settings)))
+                }
 
-              def ackAll(deliveries: List[Delivery[F, A]]): F[Unit] =
-                deliveries.traverse_(_.ack)
+              def ackAll(deliveries: List[Delivery[F, A]]): F[Unit] = {
+                val ids = deliveries.map(_.envelope.id)
+                state.update(current =>
+                  current.copy(held = current.held -- ids, calls = current.calls :+ Call.AckAll(ids)),
+                )
+              }
 
-              def extendAll(deliveries: List[Delivery[F, A]], by: FiniteDuration): F[Unit] =
-                deliveries.traverse_(_.extend(by))
+              def extendAll(deliveries: List[Delivery[F, A]], by: FiniteDuration): F[Unit] = {
+                val ids = deliveries.map(_.envelope.id)
+                state.update(current =>
+                  current.copy(
+                    held = current.held.map { case (id, held) =>
+                      id -> (if (ids.contains(id)) held.copy(lapsesAt = held.lapsesAt + by) else held)
+                    },
+                    calls = current.calls :+ Call.ExtendAll(ids, by),
+                  ),
+                )
+              }
             })
 
-          private def delivery(taken: Envelope[A]): Delivery[F, A] =
+          private def returning(envelope: Envelope[A]): Envelope[A] =
+            envelope.copy(attempt = envelope.attempt + 1, redelivered = true)
+
+          private def delivery(taken: Envelope[A], settings: ConsumerSettings): Delivery[F, A] =
             new Delivery[F, A] {
               val envelope: Envelope[A] = taken
-              val ack: F[Unit] = F.unit
+              val ack: F[Unit] =
+                state.update(current =>
+                  current.copy(held = current.held - taken.id, calls = current.calls :+ Call.Ack(taken.id)),
+                )
               val reject: F[Unit] =
-                state.update { case (queue, published) =>
-                  (queue :+ taken.copy(attempt = taken.attempt + 1), published)
+                state.update { current =>
+                  val settled = current.copy(
+                    held = current.held - taken.id,
+                    calls = current.calls :+ Call.Reject(taken.id),
+                  )
+                  if (taken.attempt >= settings.maxAttempts) settled.copy(parked = settled.parked :+ taken)
+                  else settled.copy(queue = settled.queue :+ returning(taken))
                 }
               val release: F[Unit] =
-                state.update { case (queue, published) => (queue :+ taken, published) }
-              val deadLetter: F[Unit] = F.unit
-              def extend(by: FiniteDuration): F[Unit] = F.unit
+                state.update(current =>
+                  current.copy(
+                    held = current.held - taken.id,
+                    queue = current.queue :+ taken,
+                    calls = current.calls :+ Call.Release(taken.id),
+                  ),
+                )
+              val deadLetter: F[Unit] =
+                state.update(current =>
+                  current.copy(
+                    held = current.held - taken.id,
+                    parked = current.parked :+ taken,
+                    calls = current.calls :+ Call.DeadLetter(taken.id),
+                  ),
+                )
+              def extend(by: FiniteDuration): F[Unit] =
+                state.update(current =>
+                  current.copy(
+                    held = current.held
+                      .updatedWith(taken.id)(_.map(held => held.copy(lapsesAt = held.lapsesAt + by))),
+                    calls = current.calls :+ Call.Extend(taken.id, by),
+                  ),
+                )
             }
         },
       )
