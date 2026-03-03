@@ -64,6 +64,9 @@ abstract class QueueContract extends CatsEffectSuite {
       }
     }
 
+  private def declared(b: Broker[IO, String], destination: Destination): IO[Unit] =
+    b.admin.declare(destination).whenA(b.capabilities.has(Capability.Topology))
+
   private def whenDeclared(capability: Capability)(f: Broker[IO, String] => IO[Unit]): IO[Unit] =
     broker.use(b => f(b).whenA(b.capabilities.has(capability)))
 
@@ -146,6 +149,7 @@ abstract class QueueContract extends CatsEffectSuite {
     whenDeclared(Capability.Expiry) { b =>
       val destination = fresh
       for {
+        _ <- declared(b, destination)
         _ <- b
           .producer(destination)
           .use(
@@ -570,6 +574,7 @@ abstract class QueueContract extends CatsEffectSuite {
       val right = fresh
       (b.producer(left), b.consumer(right, settings)).tupled.use { case (producer, consumer) =>
         for {
+          _ <- declared(b, left)
           _ <- producer.send(Message.of("body"))
           received <- consumer.receive
         } yield assertEquals(received.map(_.envelope.message.payload), None)
