@@ -1,6 +1,6 @@
 package kots.messaging.kafka
 
-import cats.effect.kernel.{Async, Ref, Resource}
+import cats.effect.kernel.{Async, Resource}
 import cats.effect.std.Mutex
 import cats.syntax.all._
 import kots.messaging._
@@ -270,8 +270,10 @@ private final class KafkaBroker[F[_]](
         }
 
       def ackAll(deliveries: List[Delivery[F, Array[Byte]]]): F[Unit] = {
-        val records = deliveries.collect { case delivery: RecordDelivery => delivery.record }
-        val others = deliveries.filterNot(_.isInstanceOf[RecordDelivery])
+        val (records, others) = deliveries.partitionMap {
+          case delivery: RecordDelivery @unchecked => Left(delivery.record)
+          case other                               => Right(other)
+        }
         guard.lock.surround(commit(records)) *> others.traverse_(_.ack)
       }
 

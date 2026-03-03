@@ -1,6 +1,5 @@
 package kots.messaging.jms
 
-import cats.effect.IO
 import cats.syntax.all._
 import kots.messaging._
 import munit.CatsEffectSuite

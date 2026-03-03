@@ -3,7 +3,6 @@ package kots.messaging.amqp
 import cats.effect.IO
 import cats.syntax.all._
 import kots.messaging._
-import munit.CatsEffectSuite
 
 import scala.concurrent.duration._
 

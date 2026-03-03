@@ -1,7 +1,6 @@
 package kots.messaging.sqs
 
 import cats.effect.IO
-import kots.messaging._
 import munit.CatsEffectSuite
 
 import scala.concurrent.duration._

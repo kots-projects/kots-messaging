@@ -4,7 +4,6 @@ import cats.effect.IO
 import cats.syntax.all._
 import com.rabbitmq.client.AMQP
 import kots.messaging._
-import munit.CatsEffectSuite
 
 import scala.concurrent.duration._
 import scala.jdk.CollectionConverters._

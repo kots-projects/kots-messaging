@@ -1,6 +1,5 @@
 package kots.messaging.sqs
 
-import cats.effect.IO
 import cats.syntax.all._
 import kots.messaging._
 import munit.CatsEffectSuite

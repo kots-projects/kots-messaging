@@ -1,7 +1,7 @@
 package kots.messaging.amqp
 
 import cats.syntax.all._
-import kots.messaging.Destination
+import kots.messaging.{Destination, Names}
 import munit.CatsEffectSuite
 
 import scala.concurrent.duration._
@@ -26,11 +26,16 @@ abstract class AmqpSuite extends CatsEffectSuite {
       .takeWhile(_.isDefined)
       .flatten
       .toList
-    AmqpTestSupport
+    val outcome = AmqpTestSupport
       .broker()
-      .use(broker => destinations.traverse_(broker.admin.delete(_).attempt.void))
+      .use(broker => destinations.traverse_(broker.admin.delete(_)))
       .attempt
       .unsafeRunTimed(20.seconds)
     super.afterAll()
+    outcome match {
+      case Some(Right(_))    => ()
+      case Some(Left(error)) => throw new AssertionError("cleanup failed: " + error.getMessage, error)
+      case None              => throw new AssertionError("cleanup timed out")
+    }
   }
 }
