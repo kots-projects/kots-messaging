@@ -385,7 +385,7 @@ private final class AmqpBroker[F[_]](
     val carried = MessageProperties(
       contentType = Option(pushed.properties.getContentType),
       correlationId = Option(pushed.properties.getCorrelationId),
-      replyTo = Option(pushed.properties.getReplyTo).map(Destination.apply),
+      replyTo = Option(pushed.properties.getReplyTo).flatMap(Destination.parse(_).toOption),
       priority = Option(pushed.properties.getPriority).map(_.intValue),
       persistent = Option(pushed.properties.getDeliveryMode).forall(_.intValue == 2),
       expiry = Option(pushed.properties.getExpiration).flatMap(_.toLongOption).map(_.millis),

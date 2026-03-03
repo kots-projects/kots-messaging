@@ -10,8 +10,8 @@ import scala.concurrent.duration._
 
 final class MemDeadLetterSuite extends CatsEffectSuite {
 
-  private val source = Destination("source")
-  private val parked = Destination("parked")
+  private val source = Names.destination("source")
+  private val parked = Names.destination("parked")
 
   private def drain(
     producer: Producer[IO, String],

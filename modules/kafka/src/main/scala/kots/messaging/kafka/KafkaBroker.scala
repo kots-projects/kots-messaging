@@ -361,7 +361,7 @@ private final class KafkaBroker[F[_]](
     val carried = MessageProperties(
       contentType = headers.get(contentTypeHeader),
       correlationId = headers.get(correlationHeader),
-      replyTo = headers.get(replyToHeader).map(Destination.apply),
+      replyTo = headers.get(replyToHeader).flatMap(Destination.parse(_).toOption),
       priority = headers.get(priorityHeader).flatMap(_.toIntOption),
       persistent = true,
       expiry = None,

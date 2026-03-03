@@ -8,7 +8,7 @@ import scala.concurrent.duration._
 
 final class CapabilityGateSuite extends CatsEffectSuite {
 
-  private val destination = Destination("gated")
+  private val destination = Names.destination("gated")
 
   private def endpoints(declared: Capabilities) =
     StubBroker.create[IO, String](declared).map { broker =>

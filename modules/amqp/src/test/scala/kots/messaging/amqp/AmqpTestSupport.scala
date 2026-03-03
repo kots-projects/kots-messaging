@@ -14,7 +14,7 @@ object AmqpTestSupport {
   def broker(settings: AmqpSettings = AmqpSettings.local(uri)): Resource[IO, Broker[IO, String]] =
     AmqpBroker.bytes[IO](settings, Entropy.system[IO]).map(Transcode.broker(_, Codec.utf8))
 
-  def queue(name: String): Destination = Destination(s"$name-$nonce")
+  def queue(name: String): Destination = Names.destination(s"$name-$nonce")
 
   val settingsWithoutBackoff: ConsumerSettings =
     ConsumerSettings.default.withBackoff(Backoff.none)

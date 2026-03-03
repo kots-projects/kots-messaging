@@ -16,7 +16,7 @@ final class MemTranscodedSuite extends QueueContract {
 
 final class MemTranscodeFailureSuite extends CatsEffectSuite {
 
-  private val destination = Destination("undecodable")
+  private val destination = Names.destination("undecodable")
 
   private val ints: Codec[Int] =
     new Codec[Int] {
@@ -41,7 +41,7 @@ final class MemTranscodeFailureSuite extends CatsEffectSuite {
 
 final class MemTranscodeRedeliveredSuite extends CatsEffectSuite {
 
-  private val destination = Destination("redelivered")
+  private val destination = Names.destination("redelivered")
 
   test("a transcoded redelivery keeps the redelivered flag") {
     for {

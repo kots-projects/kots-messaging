@@ -346,7 +346,7 @@ private final class SqsBroker[F[_]](
     val carried = MessageProperties(
       contentType = attributes.get(contentTypeAttribute).map(_.stringValue),
       correlationId = attributes.get(correlationAttribute).map(_.stringValue),
-      replyTo = attributes.get(replyToAttribute).map(value => Destination(value.stringValue)),
+      replyTo = attributes.get(replyToAttribute).flatMap(value => Destination.parse(value.stringValue).toOption),
       priority = attributes.get(priorityAttribute).flatMap(_.stringValue.toIntOption),
       persistent = true,
       expiry = None,

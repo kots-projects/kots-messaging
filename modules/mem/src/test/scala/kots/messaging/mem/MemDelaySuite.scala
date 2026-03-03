@@ -10,7 +10,7 @@ import scala.concurrent.duration._
 
 final class MemDelaySuite extends CatsEffectSuite {
 
-  private val destination = Destination("delayed")
+  private val destination = Names.destination("delayed")
 
   private def run[A](f: (Producer[IO, String], Consumer[IO, String]) => IO[A]): IO[A] =
     TestControl.executeEmbed(
@@ -55,7 +55,7 @@ final class MemDelaySuite extends CatsEffectSuite {
 
 final class MemAdminSuite extends CatsEffectSuite {
 
-  private val destination = Destination("depth")
+  private val destination = Names.destination("depth")
 
   test("the depth counts what is waiting and not what is held") {
     MemBroker.create[IO, String](Entropy.const[IO](1.0)).flatMap { broker =>
@@ -82,7 +82,7 @@ final class MemAdminSuite extends CatsEffectSuite {
   test("a destination nothing was published to is empty, not unknown") {
     MemBroker
       .create[IO, String](Entropy.const[IO](1.0))
-      .flatMap(_.admin.depth(Destination("untouched")))
+      .flatMap(_.admin.depth(Names.destination("untouched")))
       .map(depth => assertEquals(depth, Some(0L)))
   }
 }

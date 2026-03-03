@@ -6,7 +6,7 @@ import munit.CatsEffectSuite
 
 final class SemanticsSuite extends CatsEffectSuite {
 
-  private val destination = Destination("semantics")
+  private val destination = Names.destination("semantics")
 
   private def endpoints(
     f: (Producer[IO, String], Consumer[IO, String]) => IO[Unit],
@@ -71,7 +71,7 @@ final class SemanticsSuite extends CatsEffectSuite {
 
 final class SettlementSuite extends CatsEffectSuite {
 
-  private val destination = Destination("settled")
+  private val destination = Names.destination("settled")
 
   private def endpoints(
     f: (Producer[IO, String], Consumer[IO, String]) => IO[Unit],

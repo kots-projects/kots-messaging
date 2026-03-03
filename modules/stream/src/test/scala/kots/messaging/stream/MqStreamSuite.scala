@@ -12,7 +12,7 @@ import scala.concurrent.duration._
 
 final class MqStreamSuite extends CatsEffectSuite {
 
-  private val destination = Destination("streamed")
+  private val destination = Names.destination("streamed")
 
   private val settings = ConsumerSettings.default.withBackoff(Backoff.none)
 
@@ -121,7 +121,7 @@ final class MqStreamSuite extends CatsEffectSuite {
 
 final class MqStreamSettleSuite extends CatsEffectSuite {
 
-  private val destination = Destination("settled-stream")
+  private val destination = Names.destination("settled-stream")
 
   private val settings = ConsumerSettings.default.withBackoff(Backoff.none)
 
@@ -179,7 +179,7 @@ final class MqStreamSettleSuite extends CatsEffectSuite {
 
 final class MqStreamDrainSuite extends CatsEffectSuite {
 
-  private val destination = Destination("drained")
+  private val destination = Names.destination("drained")
 
   private val settings = ConsumerSettings.default.withBackoff(Backoff.none)
 

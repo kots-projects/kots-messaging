@@ -17,7 +17,7 @@ import cats.syntax.all._
 import kots.messaging._
 import kots.messaging.mem.MemBroker
 
-val destination = Destination("orders")
+val destination = Destination.parse("orders").toOption.get
 
 for {
   broker <- MemBroker.create[IO, String](Entropy.system[IO])
