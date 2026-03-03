@@ -274,6 +274,36 @@ abstract class QueueContract extends CatsEffectSuite {
   private def unsupported(error: Throwable): Boolean =
     error.isInstanceOf[CapabilityUnsupported] || error.isInstanceOf[MqError.Unsupported]
 
+  test("two consumers on one destination never share a delivery or exceed their prefetch") {
+    val bodies = List.tabulate(6)(n => n.toString)
+    broker.use { b =>
+      val destination = fresh
+      val bound = settings.withPrefetch(3)
+      (b.producer(destination), b.consumer(destination, bound), b.consumer(destination, bound)).tupled.use {
+        case (producer, first, second) =>
+          def drain(seen: List[String], widest: Int): IO[(List[String], Int)] =
+            if (seen.size >= bodies.size) IO.pure((seen, widest))
+            else
+              List(first, second).parTraverse(_.receiveBatch(6)).flatMap { batches =>
+                val taken = batches.flatten
+                taken.traverse_(_.ack) *> {
+                  val next = seen ::: taken.map(_.envelope.message.payload)
+                  val width = (widest :: batches.map(_.size)).max
+                  if (taken.isEmpty) IO.sleep(50.millis) *> drain(next, width) else drain(next, width)
+                }
+              }
+          for {
+            _ <- bodies.traverse_(body => producer.send(Message.of(body)))
+            outcome <- drain(Nil, 0).timeoutTo(60.seconds, IO.pure((Nil, 0)))
+          } yield {
+            val (seen, widest) = outcome
+            assertEquals(seen.sorted, bodies.sorted)
+            assert(widest <= 3, s"a consumer held $widest with a prefetch of 3")
+          }
+      }
+    }
+  }
+
   test("a delay is honoured where it is declared and refused where it is not") {
     broker.use { b =>
       val destination = fresh
