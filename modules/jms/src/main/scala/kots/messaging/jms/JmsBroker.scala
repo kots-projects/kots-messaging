@@ -118,6 +118,7 @@ private final class JmsBroker[F[_]](
       guard <- Resource.eval(Mutex[F])
       retryGuard <- Resource.eval(Mutex[F])
       inflight <- Resource.eval(F.ref(Set.empty[String]))
+      receiving <- Resource.eval(Mutex[F])
       arrivals <- Resource.eval(Queue.bounded[F, JmsMessage](consumerSettings.prefetch max 1))
       dispatcher <- Dispatcher.sequential[F](await = false)
       open <- Resource.make(F.ref(true))(_.set(false))
@@ -134,12 +135,14 @@ private final class JmsBroker[F[_]](
       def receive: F[Option[Delivery[F, Array[Byte]]]] = receiveBatch(1).map(_.headOption)
 
       def receiveBatch(max: Int): F[List[Delivery[F, Array[Byte]]]] =
-        for {
+        receiving.lock.surround(
+          for {
           held <- inflight.get
           room = math.max(0, math.min(max, consumerSettings.prefetch - held.size))
           messages <- poll(room, Nil)
           _ <- inflight.update(_ ++ messages.map(_.getJMSMessageID))
         } yield messages.map(delivered(_, destination, consumerSettings))
+        )
 
       def ackAll(deliveries: List[Delivery[F, Array[Byte]]]): F[Unit] =
         deliveries.traverse_(_.ack)
