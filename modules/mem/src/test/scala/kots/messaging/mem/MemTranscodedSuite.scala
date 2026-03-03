@@ -17,6 +17,7 @@ final class MemTranscodedSuite extends QueueContract {
 final class MemTranscodeFailureSuite extends CatsEffectSuite {
 
   private val destination = Names.destination("undecodable")
+  private val parked = Names.destination("undecodable-parked")
 
   private val ints: Codec[Int] =
     new Codec[Int] {
@@ -25,10 +26,51 @@ final class MemTranscodeFailureSuite extends CatsEffectSuite {
         Codec.utf8.decode(bytes).flatMap(_.toIntOption.toRight(CodecError("not a base-10 int")))
     }
 
-  test("an undecodable payload fails the receive with a parse error") {
+  private val settings = ConsumerSettings.default.withDeadLetter(parked)
+
+  test("an undecodable payload is dead-lettered by default and the depth agrees") {
     for {
       raw <- MemBroker.create[IO, Array[Byte]](Entropy.const[IO](1.0))
       typed = Transcode.broker(raw, ints)
+      outcome <- (
+        raw.producer(destination),
+        typed.consumer(destination, settings),
+      ).tupled.use { case (bytes, consumer) =>
+        for {
+          _ <- bytes.send(Message.of(Codec.utf8.encode("seven")))
+          _ <- bytes.send(Message.of(ints.encode(8)))
+          first <- consumer.receive
+          _ <- first.traverse_(_.ack)
+          source <- raw.admin.depth(destination)
+          dead <- raw.admin.depth(parked)
+        } yield (first.map(_.envelope.message.payload), source, dead)
+      }
+    } yield assertEquals(outcome, (Some(8), Some(0L), Some(1L)))
+  }
+
+  test("a batch keeps its readable messages and parks the others") {
+    for {
+      raw <- MemBroker.create[IO, Array[Byte]](Entropy.const[IO](1.0))
+      typed = Transcode.broker(raw, ints)
+      outcome <- (
+        raw.producer(destination),
+        typed.consumer(destination, settings),
+      ).tupled.use { case (bytes, consumer) =>
+        for {
+          _ <- bytes.send(Message.of(ints.encode(1)))
+          _ <- bytes.send(Message.of(Codec.utf8.encode("bad")))
+          _ <- bytes.send(Message.of(ints.encode(3)))
+          batch <- consumer.receiveBatch(3)
+          dead <- raw.admin.depth(parked)
+        } yield (batch.map(_.envelope.message.payload), dead)
+      }
+    } yield assertEquals(outcome, (List(1, 3), Some(1L)))
+  }
+
+  test("the failing policy raises a parse error on receive") {
+    for {
+      raw <- MemBroker.create[IO, Array[Byte]](Entropy.const[IO](1.0))
+      typed = Transcode.broker(raw, ints, Transcode.Undecodable.Fail)
       result <- (
         raw.producer(destination),
         typed.consumer(destination, ConsumerSettings.default),

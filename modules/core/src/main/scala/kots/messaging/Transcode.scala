@@ -19,14 +19,44 @@ object Transcode {
         underlying.sendBatch(messages.map(encode(_, codec)))
     }
 
-  def consumer[F[_], A](underlying: Consumer[F, Array[Byte]], codec: Codec[A])(implicit
-    F: MonadThrow[F],
-  ): Consumer[F, A] =
+  /** What becomes of a payload the codec cannot read. */
+  sealed trait Undecodable
+
+  object Undecodable {
+
+    /** The receive fails with the parse error. */
+    case object Fail extends Undecodable
+
+    /** The delivery is dead-lettered and the receive goes on. */
+    case object DeadLetter extends Undecodable
+  }
+
+  def consumer[F[_], A](
+    underlying: Consumer[F, Array[Byte]],
+    codec: Codec[A],
+    policy: Undecodable = Undecodable.DeadLetter,
+  )(implicit F: MonadThrow[F]): Consumer[F, A] =
     new Consumer[F, A] {
-      def receive: F[Option[Delivery[F, A]]] = underlying.receive.flatMap(_.traverse(decode))
+      def receive: F[Option[Delivery[F, A]]] =
+        F.tailRecM(()) { _ =>
+          underlying.receive.flatMap {
+            case None           => F.pure(Right(None))
+            case Some(delivery) =>
+              readable(delivery).map {
+                case Some(typed) => Right(Some(typed))
+                case None        => Left(())
+              }
+          }
+        }
 
       def receiveBatch(max: Int): F[List[Delivery[F, A]]] =
-        underlying.receiveBatch(max).flatMap(_.traverse(decode))
+        F.tailRecM(()) { _ =>
+          underlying.receiveBatch(max).flatMap {
+            case Nil   => F.pure(Right(Nil))
+            case taken =>
+              taken.traverse(readable).map(_.flatten).map(kept => if (kept.isEmpty) Left(()) else Right(kept))
+          }
+        }
 
       def ackAll(deliveries: List[Delivery[F, A]]): F[Unit] = {
         val (wrapped, other) = split(deliveries)
@@ -56,14 +86,23 @@ object Transcode {
           case (delivery, (wrapped, other))           => (wrapped, delivery :: other)
         }
 
-      private def decode(delivery: Delivery[F, Array[Byte]]): F[Delivery[F, A]] =
-        F.fromEither(codec.decode(delivery.envelope.message.payload))
-          .map(payload => typed(delivery, delivery.envelope.message.as(payload)))
+      private def readable(delivery: Delivery[F, Array[Byte]]): F[Option[Delivery[F, A]]] =
+        codec.decode(delivery.envelope.message.payload) match {
+          case Right(payload) =>
+            F.pure(Some(typed(delivery, delivery.envelope.message.as(payload))))
+          case Left(error) =>
+            policy match {
+              case Undecodable.Fail       => F.raiseError(error)
+              case Undecodable.DeadLetter => delivery.deadLetter.as(None)
+            }
+        }
     }
 
-  def broker[F[_], A](underlying: Broker[F, Array[Byte]], codec: Codec[A])(implicit
-    F: MonadThrow[F],
-  ): Broker[F, A] =
+  def broker[F[_], A](
+    underlying: Broker[F, Array[Byte]],
+    codec: Codec[A],
+    policy: Undecodable = Undecodable.DeadLetter,
+  )(implicit F: MonadThrow[F]): Broker[F, A] =
     new Broker[F, A] {
       val capabilities: Capabilities = underlying.capabilities
 
@@ -78,7 +117,7 @@ object Transcode {
         destination: Destination,
         settings: ConsumerSettings,
       ): cats.effect.kernel.Resource[F, Consumer[F, A]] =
-        underlying.consumer(destination, settings).map(Transcode.consumer(_, codec))
+        underlying.consumer(destination, settings).map(Transcode.consumer(_, codec, policy))
     }
 
   private def encode[A](message: Message[A], codec: Codec[A]): Message[Array[Byte]] =
