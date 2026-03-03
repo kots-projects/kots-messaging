@@ -386,6 +386,22 @@ abstract class QueueContract extends CatsEffectSuite {
     }
   }
 
+  test("generated bodies with awkward characters arrive as they were sent") {
+    val bodies = Generated.bodies(8)
+    withEndpoints { (producer, consumer) =>
+      bodies
+        .foldLeft(IO.pure(List.empty[String])) { (seen, body) =>
+          for {
+            before <- seen
+            _ <- producer.send(Message.of(body))
+            arrived <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
+            _ <- arrived.traverse_(_.ack)
+          } yield before :+ arrived.map(_.envelope.message.payload).getOrElse("<nothing>")
+        }
+        .map(received => assertEquals(received, bodies))
+    }
+  }
+
   test("a delivery that came back says so") {
     withEndpoints { (producer, consumer) =>
       for {
