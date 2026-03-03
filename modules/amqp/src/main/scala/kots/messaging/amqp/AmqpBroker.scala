@@ -232,6 +232,12 @@ private final class AmqpBroker[F[_]](
     destination: Destination,
     consumerSettings: ConsumerSettings,
   ): Resource[F, Consumer[F, Array[Byte]]] =
+    openConsumer(destination, consumerSettings).map(SettleOnce.consumer(_))
+
+  private def openConsumer(
+    destination: Destination,
+    consumerSettings: ConsumerSettings,
+  ): Resource[F, Consumer[F, Array[Byte]]] =
     for {
       channel <- channelResource
       publisher <- confirming(channel)

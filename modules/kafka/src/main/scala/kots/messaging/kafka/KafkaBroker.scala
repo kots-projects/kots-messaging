@@ -268,6 +268,12 @@ private final class KafkaBroker[F[_]](
     destination: Destination,
     consumerSettings: ConsumerSettings,
   ): Resource[F, Consumer[F, Array[Byte]]] =
+    openConsumer(destination, consumerSettings).map(SettleOnce.consumer(_))
+
+  private def openConsumer(
+    destination: Destination,
+    consumerSettings: ConsumerSettings,
+  ): Resource[F, Consumer[F, Array[Byte]]] =
     for {
       reader <- Resource.make(
         F.blocking(

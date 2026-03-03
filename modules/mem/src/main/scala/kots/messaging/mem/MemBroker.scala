@@ -117,6 +117,12 @@ private final class MemBroker[F[_], A](
     destination: Destination,
     settings: ConsumerSettings,
   ): Resource[F, Consumer[F, A]] =
+    openConsumer(destination, settings).map(SettleOnce.consumer(_))
+
+  private def openConsumer(
+    destination: Destination,
+    settings: ConsumerSettings,
+  ): Resource[F, Consumer[F, A]] =
     Resource
       .eval(
         state.modify(current =>
