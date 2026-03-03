@@ -50,7 +50,7 @@ object AmqpBroker {
           })
         )
       )
-    } yield new AmqpBroker[F](connection, settings, entropy, blocked)
+    } yield Classified.broker[F, Array[Byte]](new AmqpBroker[F](connection, settings, entropy, blocked))(told)
 
   /** Tries each endpoint in order; the first that answers is the one used. */
   private def connect[F[_]](settings: AmqpSettings)(implicit F: Async[F]): F[Connection] = {
@@ -69,6 +69,21 @@ object AmqpBroker {
       }
     attempt(settings.uris, None)
   }
+
+  private[amqp] val classification: PartialFunction[Throwable, MqError] = {
+    case error: AmqpPublishFailed => MqError.Refused(error.getMessage, Some(error))
+    case error: AmqpChannelClosed => MqError.Closed(error.getMessage, Some(error))
+    case error: com.rabbitmq.client.AlreadyClosedException => MqError.Closed(error.getMessage, Some(error))
+    case error: ShutdownSignalException => MqError.Closed(error.getMessage, Some(error))
+    case error: com.rabbitmq.client.AuthenticationFailureException => MqError.Refused(error.getMessage, Some(error))
+    case error: com.rabbitmq.client.PossibleAuthenticationFailureException =>
+      MqError.Refused(error.getMessage, Some(error))
+    case error: java.io.IOException => MqError.Transient(error.getMessage, Some(error))
+    case error: java.util.concurrent.TimeoutException => MqError.Transient(error.getMessage, Some(error))
+  }
+
+  private[amqp] val told: Throwable => Throwable =
+    Classified.classify(classification.orElse(Classified.core))
 
   private[amqp] def preconditionFailed(error: Throwable): Boolean =
     error match {

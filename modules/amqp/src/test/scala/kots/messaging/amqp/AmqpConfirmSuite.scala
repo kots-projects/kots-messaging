@@ -33,7 +33,10 @@ final class AmqpConfirmSuite extends AmqpSuite {
           .attempt
           .map(result =>
           assert(
-            result.left.exists(_.isInstanceOf[AmqpPublishFailed.Unroutable]),
+            result.left.exists {
+              case refused: MqError.Refused => refused.cause.exists(_.isInstanceOf[AmqpPublishFailed.Unroutable])
+              case _                        => false
+            },
             result.toString,
           )
         )
