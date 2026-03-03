@@ -12,7 +12,7 @@ final class RateLimitSuite extends CatsEffectSuite {
   private val destination = Destination("paced")
 
   private def endpoints[A](
-    f: (Producer[IO, String], Consumer[IO, String]) => IO[A]
+    f: (Producer[IO, String], Consumer[IO, String]) => IO[A],
   ): IO[A] =
     StubBroker.create[IO, String](Capabilities.none).flatMap { broker =>
       (broker.producer(destination), broker.consumer(destination, ConsumerSettings.default)).tupled
@@ -29,7 +29,7 @@ final class RateLimitSuite extends CatsEffectSuite {
           _ <- List.range(0, 5).traverse_(_ => paced.receive)
           elapsed <- IO.monotonic.map(_ - start)
         } yield assert(elapsed >= 2.seconds, s"five at two a second took $elapsed")
-      }
+      },
     )
   }
 
@@ -46,7 +46,7 @@ final class RateLimitSuite extends CatsEffectSuite {
           assertEquals(received.flatten.size, 3)
           assertEquals(elapsed, Duration.Zero)
         }
-      }
+      },
     )
   }
 
@@ -63,7 +63,7 @@ final class RateLimitSuite extends CatsEffectSuite {
           assertEquals(received.size, 6)
           assert(elapsed >= 2.seconds, s"six at one a second took $elapsed")
         }
-      }
+      },
     )
   }
 
@@ -77,7 +77,7 @@ final class RateLimitSuite extends CatsEffectSuite {
           _ <- received.traverse_(delivery => paced.ackAll(List(delivery)))
           again <- paced.receive
         } yield assertEquals(again.map(_.envelope.message.payload), None)
-      }
+      },
     )
   }
 }

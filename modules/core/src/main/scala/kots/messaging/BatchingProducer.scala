@@ -16,12 +16,12 @@ object BatchingProducer {
   )(implicit F: Temporal[F]): Resource[F, Producer[F, A]] =
     for {
       queue <- Resource.eval(
-        Queue.bounded[F, Entry[F, A]](settings.batchSize * settings.parallelism)
+        Queue.bounded[F, Entry[F, A]](settings.batchSize * settings.parallelism),
       )
       supervisor <- Supervisor[F]
       gathering = new Gathering[F, A](producer, settings, entropy, queue, supervisor)
       _ <- Resource.eval(
-        List.range(0, settings.parallelism).traverse_(_ => supervisor.supervise(gathering.loop))
+        List.range(0, settings.parallelism).traverse_(_ => supervisor.supervise(gathering.loop)),
       )
     } yield new Batching[F, A](producer, queue)
 
@@ -31,13 +31,13 @@ object BatchingProducer {
     outcome: Deferred[F, Either[SendFailure, MessageId]],
   )
 
-  private final class Batching[F[_], A](producer: Producer[F, A], queue: Queue[F, Entry[F, A]])(
-    implicit F: Temporal[F]
+  private final class Batching[F[_], A](producer: Producer[F, A], queue: Queue[F, Entry[F, A]])(implicit
+    F: Temporal[F],
   ) extends Producer[F, A] {
 
     def send(message: Message[A]): F[MessageId] =
       offer(message).flatMap(_.outcome.get).flatMap {
-        case Right(id) => F.pure(id)
+        case Right(id)     => F.pure(id)
         case Left(failure) => F.raiseError[MessageId](SendRefused(failure))
       }
 
@@ -81,7 +81,7 @@ object BatchingProducer {
             F.timeoutTo(queue.take.map(Option(_)), left, F.pure(Option.empty[Entry[F, A]]))
               .flatMap {
                 case Some(entry) => gather(entry :: taken, deadline)
-                case None => F.pure(taken.reverse)
+                case None        => F.pure(taken.reverse)
               }
         }
 
@@ -101,7 +101,7 @@ object BatchingProducer {
             supervisor
               .supervise(
                 F.sleep(settings.backoff.delay(entry.attempt, sample)) *>
-                  queue.offer(entry.copy(attempt = entry.attempt + 1))
+                  queue.offer(entry.copy(attempt = entry.attempt + 1)),
               )
               .void
           }
@@ -112,4 +112,4 @@ object BatchingProducer {
 
 /** Raised when a single publish through a batching producer was refused. */
 final case class SendRefused(failure: SendFailure)
-  extends RuntimeException(s"${failure.code}: ${failure.description}")
+    extends RuntimeException(s"${failure.code}: ${failure.description}")

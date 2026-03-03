@@ -11,7 +11,7 @@ final class MeteredSuite extends CatsEffectSuite {
   private val destination = Destination("metered")
 
   private def probed(
-    f: (Producer[IO, String], Consumer[IO, String], MetricsProbe) => IO[Unit]
+    f: (Producer[IO, String], Consumer[IO, String], MetricsProbe) => IO[Unit],
   ): IO[Unit] =
     for {
       probe <- MetricsProbe.create

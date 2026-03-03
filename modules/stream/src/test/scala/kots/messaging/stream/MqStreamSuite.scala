@@ -17,7 +17,7 @@ final class MqStreamSuite extends CatsEffectSuite {
   private val settings = ConsumerSettings.default.withBackoff(Backoff.none)
 
   private def endpoints[A](
-    f: (Producer[IO, String], Consumer[IO, String]) => IO[A]
+    f: (Producer[IO, String], Consumer[IO, String]) => IO[A],
   ): IO[A] =
     MemBroker.create[IO, String](Entropy.const[IO](1.0)).flatMap { broker =>
       (broker.producer(destination), broker.consumer(destination, settings)).tupled.use {
@@ -126,7 +126,7 @@ final class MqStreamSettleSuite extends CatsEffectSuite {
   private val settings = ConsumerSettings.default.withBackoff(Backoff.none)
 
   private def endpoints[A](
-    f: (Producer[IO, String], Consumer[IO, String]) => IO[A]
+    f: (Producer[IO, String], Consumer[IO, String]) => IO[A],
   ): IO[A] =
     MemBroker.create[IO, String](Entropy.const[IO](1.0)).flatMap { broker =>
       (broker.producer(destination), broker.consumer(destination, settings)).tupled.use {
@@ -141,7 +141,7 @@ final class MqStreamSettleSuite extends CatsEffectSuite {
         handled <- MqStream
           .settle(consumer, 1, 1, 10.millis, Handling.default) { envelope =>
             IO.pure(
-              if (envelope.message.payload == "done") Settlement.Done else Settlement.Release
+              if (envelope.message.payload == "done") Settlement.Done else Settlement.Release,
             )
           }
           .take(2)
@@ -163,7 +163,7 @@ final class MqStreamSettleSuite extends CatsEffectSuite {
         _ <- producer.send(Message.of("body"))
         handled <- MqStream
           .settle(consumer, 1, 1, 10.millis, Handling.default.onErrorSettle(Settlement.Drop))(_ =>
-            IO.raiseError[Settlement](new RuntimeException("no"))
+            IO.raiseError[Settlement](new RuntimeException("no")),
           )
           .take(1)
           .compile
@@ -184,7 +184,7 @@ final class MqStreamDrainSuite extends CatsEffectSuite {
   private val settings = ConsumerSettings.default.withBackoff(Backoff.none)
 
   private def endpoints[A](
-    f: (Producer[IO, String], Consumer[IO, String]) => IO[A]
+    f: (Producer[IO, String], Consumer[IO, String]) => IO[A],
   ): IO[A] =
     MemBroker.create[IO, String](Entropy.const[IO](1.0)).flatMap { broker =>
       (broker.producer(destination), broker.consumer(destination, settings)).tupled.use {
@@ -209,7 +209,7 @@ final class MqStreamDrainSuite extends CatsEffectSuite {
 
   test("draining an empty destination ends at once") {
     endpoints((_, consumer) =>
-      MqStream.drain(consumer, 4).compile.toList.map(drained => assertEquals(drained, Nil))
+      MqStream.drain(consumer, 4).compile.toList.map(drained => assertEquals(drained, Nil)),
     )
   }
 }

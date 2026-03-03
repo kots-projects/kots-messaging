@@ -23,7 +23,9 @@ object RateLimit {
           val chunk = math.min(permits.toDouble, capacity).toInt
           F.monotonic
             .flatMap(now => state.modify(refill(_, now, chunk.toDouble, rate, capacity)))
-            .flatMap(wait => if (wait > Duration.Zero) F.sleep(wait) *> acquire(permits) else acquire(permits - chunk))
+            .flatMap(wait =>
+              if (wait > Duration.Zero) F.sleep(wait) *> acquire(permits) else acquire(permits - chunk),
+            )
         }
 
       new Consumer[F, A] {

@@ -19,7 +19,7 @@ final class MemDelaySuite extends CatsEffectSuite {
           broker.producer(destination),
           broker.consumer(destination, ConsumerSettings.default.withBackoff(Backoff.none)),
         ).tupled.use { case (producer, consumer) => f(producer, consumer) }
-      }
+      },
     )
 
   test("a delayed message is invisible until its delay elapses") {

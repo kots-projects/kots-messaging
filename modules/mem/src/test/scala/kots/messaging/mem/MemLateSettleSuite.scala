@@ -38,7 +38,7 @@ final class MemLateSettleSuite extends CatsEffectSuite {
             assertEquals(stillHeld.map(_.envelope.attempt), None)
           }
         }
-      }
+      },
     )
   }
 
@@ -61,7 +61,7 @@ final class MemLateSettleSuite extends CatsEffectSuite {
               assertEquals(afterAck, Some(0L))
             }
         }
-      }
+      },
     )
   }
 }

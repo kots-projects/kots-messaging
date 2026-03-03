@@ -15,7 +15,7 @@ object CapabilityChecks {
     lazy val poll: IO[Option[Delivery[IO, String]]] =
       consumer.receive.flatMap {
         case Some(delivery) => IO.pure(Some(delivery))
-        case None => IO.sleep(50.millis) *> poll
+        case None           => IO.sleep(50.millis) *> poll
       }
     poll.timeoutTo(timeout, IO.pure(None))
   }
@@ -29,7 +29,7 @@ object CapabilityChecks {
       if (held.size >= size) IO.pure(held)
       else
         consumer.receiveBatch(size - held.size).flatMap {
-          case Nil => IO.sleep(50.millis) *> poll(held)
+          case Nil  => IO.sleep(50.millis) *> poll(held)
           case more => poll(held ::: more)
         }
     poll(Nil).timeoutTo(timeout, IO.pure(Nil))
@@ -43,7 +43,7 @@ object CapabilityChecks {
     lazy val poll: IO[Option[Delivery[IO, String]]] =
       parked.receive.flatMap {
         case Some(delivery) => IO.pure(Some(delivery))
-        case None =>
+        case None           =>
           source.receive.flatMap(_.traverse_(_.reject)) *> IO.sleep(200.millis) *> poll
       }
     poll.timeoutTo(timeout, IO.pure(None))
