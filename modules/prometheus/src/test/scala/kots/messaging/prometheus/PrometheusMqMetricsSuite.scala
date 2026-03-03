@@ -66,6 +66,32 @@ final class PrometheusMqMetricsSuite extends CatsEffectSuite {
     }
   }
 
+  test("a release and a dead letter reach the registry") {
+    val registry = new PrometheusRegistry()
+    for {
+      metricsFor <- PrometheusMqMetrics.register[IO](registry)
+      broker <- MemBroker.create[IO, String](Entropy.const[IO](1.0))
+      metrics = metricsFor(destination)
+      _ <- (
+        broker.producer(destination),
+        broker.consumer(destination, ConsumerSettings.default.withBackoff(Backoff.none)),
+      ).tupled.use { case (producer, consumer) =>
+        val reading = Metered.consumer(consumer, metrics)
+        for {
+          _ <- producer.send(Message.of("one"))
+          _ <- producer.send(Message.of("two"))
+          first <- reading.receive
+          _ <- first.traverse_(_.release)
+          second <- reading.receive
+          _ <- second.traverse_(_.deadLetter)
+        } yield ()
+      }
+    } yield {
+      assertEquals(counterValue(registry, "kots_messaging_released"), 1.0d)
+      assertEquals(counterValue(registry, "kots_messaging_dead_lettered"), 1.0d)
+    }
+  }
+
   test("a destination labels its own series") {
     val registry = new PrometheusRegistry()
     for {

@@ -70,6 +70,24 @@ final class MeteredSuite extends CatsEffectSuite {
     }
   }
 
+  test("a release and a dead letter are counted apart from a rejection") {
+    probed { (producer, consumer, probe) =>
+      for {
+        _ <- producer.send(Message.of("one"))
+        _ <- producer.send(Message.of("two"))
+        first <- consumer.receive
+        _ <- first.traverse_(_.release)
+        second <- consumer.receive
+        _ <- second.traverse_(_.deadLetter)
+        counts <- probe.counts
+      } yield {
+        assertEquals(counts.released, 1)
+        assertEquals(counts.deadLettered, 1)
+        assertEquals(counts.rejected, 0)
+      }
+    }
+  }
+
   test("an empty receive is timed but counts no message") {
     probed { (_, consumer, probe) =>
       for {
@@ -90,6 +108,8 @@ final class MeteredSuite extends CatsEffectSuite {
       metrics.redelivered,
       metrics.acknowledged,
       metrics.rejected,
+      metrics.released,
+      metrics.deadLettered,
       metrics.publishLatency(1.second),
       metrics.receiveLatency(1.second),
       metrics.timeToAck(1.second),
