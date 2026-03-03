@@ -22,6 +22,6 @@ final case class Handling(
 
 object Handling {
 
-  /** A failure retries; the lease is neither renewed nor bounded. */
-  val default: Handling = Handling(_ => Settlement.Retry, None, None, Settlement.Retry)
+  /** A failure settles by its kind and otherwise retries; the lease is neither renewed nor bounded. */
+  val default: Handling = Handling(MqError.settlement, None, None, Settlement.Retry)
 }
