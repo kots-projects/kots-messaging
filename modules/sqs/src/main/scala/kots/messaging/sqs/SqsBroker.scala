@@ -38,6 +38,9 @@ import scala.jdk.CollectionConverters._
 /** SQS adapter: the lease is a visibility timeout, the budget a redrive. */
 object SqsBroker {
 
+  private[sqs] def wholeSeconds(duration: FiniteDuration): Int =
+    math.min(Int.MaxValue.toLong, math.max(0L, (duration.toMillis + 999L) / 1000L)).toInt
+
   private[sqs] val keyAttribute = "x-mq-key"
   private[sqs] val contentTypeAttribute = "x-mq-content-type"
   private[sqs] val correlationAttribute = "x-mq-correlation-id"
@@ -179,8 +182,8 @@ private final class SqsBroker[F[_]](
                       .builder()
                       .queueUrl(url)
                       .maxNumberOfMessages(room)
-                      .waitTimeSeconds(settings.waitTime.toSeconds.toInt)
-                      .visibilityTimeout(consumerSettings.lease.toSeconds.toInt)
+                      .waitTimeSeconds(wholeSeconds(settings.waitTime))
+                      .visibilityTimeout(wholeSeconds(consumerSettings.lease))
                       .messageAttributeNames("All")
                       .messageSystemAttributeNames(
                         MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT
@@ -214,7 +217,7 @@ private final class SqsBroker[F[_]](
           case delivery: QueuedDelivery @unchecked => Left(delivery.handle)
           case other                               => Right(other)
         }
-        visibilityBatch(handles, by.toSeconds.toInt) *> others.traverse_(_.extend(by))
+        visibilityBatch(handles, wholeSeconds(by)) *> others.traverse_(_.extend(by))
       }
 
       private def deleteBatch(handles: List[String]): F[Unit] =
@@ -279,7 +282,7 @@ private final class SqsBroker[F[_]](
           else
             for {
               sample <- entropy.nextDouble
-              seconds = consumerSettings.backoff.delay(envelope.attempt, sample).toSeconds.toInt
+              seconds = wholeSeconds(consumerSettings.backoff.delay(envelope.attempt, sample))
               _ <- changeVisibility(url, handle, seconds)
               _ <- inflight.update(_ - handle)
             } yield ()
@@ -293,7 +296,7 @@ private final class SqsBroker[F[_]](
           ) *> ack
 
         def extend(by: FiniteDuration): F[Unit] =
-          changeVisibility(url, handle, by.toSeconds.toInt)
+          changeVisibility(url, handle, wholeSeconds(by))
       }
     }
   private def changeVisibility(url: String, handle: String, seconds: Int): F[Unit] =
@@ -412,7 +415,7 @@ private final class SqsBroker[F[_]](
         .messageBody(bodyOf(message))
         .messageAttributes(attributesOf(message).asJava)
       delay
-        .fold(builder)(value => builder.delaySeconds(value.toSeconds.toInt))
+        .fold(builder)(value => builder.delaySeconds(wholeSeconds(value)))
         .build()
     }.flatMap(request => F.blocking(client.sendMessage(request)))
       .map(response => MessageId(response.messageId))
