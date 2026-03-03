@@ -1,6 +1,6 @@
 package kots.messaging
 
-import cats.effect.kernel.{Ref, Temporal}
+import cats.effect.kernel.Temporal
 import cats.syntax.all._
 
 import scala.concurrent.duration._
