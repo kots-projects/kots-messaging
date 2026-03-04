@@ -21,7 +21,7 @@ import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySe
 import java.nio.charset.StandardCharsets.UTF_8
 import java.time.{Duration => JavaDuration}
 import java.util.{Collections, Properties}
-import scala.concurrent.duration.FiniteDuration
+import scala.concurrent.duration.{Duration, FiniteDuration}
 import scala.jdk.CollectionConverters._
 
 /** Kafka adapter: acknowledgement is an offset commit, retry a republish. */
@@ -40,6 +40,15 @@ object KafkaBroker {
   private[kafka] val told: Throwable => Throwable =
     Classified.classify(classification.orElse(Classified.core))
 
+  /** The epoch millisecond a redelivery is due, when the record carries one. */
+  private[kafka] def dueOf(record: ConsumerRecord[Array[Byte], Array[Byte]]): Option[Long] =
+    Option(record.headers.lastHeader(dueHeader)).flatMap(header =>
+      Option(header.value).flatMap(bytes => new String(bytes, UTF_8).toLongOption)
+    )
+
+  private[kafka] def isDue(record: ConsumerRecord[Array[Byte], Array[Byte]], nowMillis: Long): Boolean =
+    dueOf(record).forall(_ <= nowMillis)
+
   private[kafka] def topicExists(error: Throwable): Boolean =
     error match {
       case _: TopicExistsException => true
@@ -52,6 +61,7 @@ object KafkaBroker {
   private[kafka] val correlationHeader = "x-mq-correlation-id"
   private[kafka] val replyToHeader = "x-mq-reply-to"
   private[kafka] val priorityHeader = "x-mq-priority"
+  private[kafka] val dueHeader = "x-mq-due"
 
   private[kafka] val reserved: Set[String] =
     Set(
@@ -61,6 +71,7 @@ object KafkaBroker {
       correlationHeader,
       replyToHeader,
       priorityHeader,
+      dueHeader,
     )
 
   def bytes[F[_]](settings: KafkaSettings, entropy: Entropy[F])(implicit
@@ -356,8 +367,12 @@ private final class KafkaBroker[F[_]](
 
       private def fetch(room: Int): F[List[ConsumerRecord[Array[Byte], Array[Byte]]]] =
         for {
-          _ <- buffered.get.flatMap(current => poll.whenA(current.isEmpty))
-          taken <- buffered.modify(current => (current.drop(room), current.take(room).toList))
+          now <- F.realTime.map(_.toMillis)
+          _ <- buffered.get.flatMap(current => poll.whenA(!current.exists(isDue(_, now))))
+          taken <- buffered.modify { current =>
+            val give = current.filter(isDue(_, now)).take(room)
+            (current.filterNot(record => give.exists(_ eq record)), give.toList)
+          }
         } yield taken
 
       private val poll: F[Unit] =
@@ -381,8 +396,15 @@ private final class KafkaBroker[F[_]](
                   publish(parked, envelope.message, envelope.attempt)
                 )
               else
-                F.sleep(consumerSettings.backoff.delay(envelope.attempt, sample)) *>
-                  publish(destination, envelope.message, envelope.attempt + 1).void
+                F.realTime.flatMap { now =>
+                  val delay = consumerSettings.backoff.delay(envelope.attempt, sample)
+                  publish(
+                    destination,
+                    envelope.message,
+                    envelope.attempt + 1,
+                    Option.when(delay > Duration.Zero)(now.toMillis + delay.toMillis),
+                  ).void
+                }
             _ <- guard.lock.surround(commit(List(record)))
           } yield ()
 
@@ -431,6 +453,7 @@ private final class KafkaBroker[F[_]](
     destination: Destination,
     message: Message[Array[Byte]],
     attempt: Int,
+    due: Option[Long] = None,
   ): F[MessageId] = {
     val record = new ProducerRecord[Array[Byte], Array[Byte]](
       destination.name,
@@ -443,6 +466,7 @@ private final class KafkaBroker[F[_]](
       record.headers.add(new RecordHeader(name, value.getBytes(UTF_8)))
     }
     record.headers.add(new RecordHeader(attemptHeader, attempt.toString.getBytes(UTF_8)))
+    due.foreach(at => record.headers.add(new RecordHeader(dueHeader, at.toString.getBytes(UTF_8))))
     val carried = message.properties
     carried.contentType.foreach(value =>
       record.headers.add(new RecordHeader(contentTypeHeader, value.getBytes(UTF_8)))

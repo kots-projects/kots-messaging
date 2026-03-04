@@ -428,6 +428,29 @@ private final class AmqpBroker[F[_]](
             case None => F.pure(taken)
           }
 
+      private val holding: String = s"${destination.name}.delay"
+
+      private val holdingDeclared: F[Unit] =
+        F.blocking(
+          channel.queueDeclare(
+            holding,
+            true,
+            false,
+            false,
+            typed(
+              Map[String, AnyRef](
+                deadLetterExchange -> "",
+                deadLetterRoutingKey -> destination.name,
+              )
+            ).asJava,
+          )
+        ).void
+
+      /** Makes the message due again after the delay without holding the caller. */
+      private def holdFor(delay: FiniteDuration, message: Message[Array[Byte]], attempt: Int): F[Unit] =
+        guard.lock.surround(holdingDeclared) *>
+          publish(publisher, "", holding, message, attempt, Some(delay.toMillis.max(0L).toString)).void
+
       private final class Held(pushed: Pushed) extends Delivery[F, Array[Byte]] {
 
           val tag: Long = pushed.tag
@@ -456,8 +479,11 @@ private final class AmqpBroker[F[_]](
             else
               for {
                 sample <- entropy.nextDouble
-                _ <- F.sleep(consumerSettings.backoff.delay(envelope.attempt, sample))
-                _ <- publish(publisher, "", destination.name, envelope.message, envelope.attempt + 1, None)
+                delay = consumerSettings.backoff.delay(envelope.attempt, sample)
+                _ <-
+                  if (delay <= Duration.Zero)
+                    publish(publisher, "", destination.name, envelope.message, envelope.attempt + 1, None).void
+                  else holdFor(delay, envelope.message, envelope.attempt + 1)
                 _ <- guard.lock.surround(
                   F.blocking(channel.basicAck(tag, false)) *> inflight.update(_ - tag)
                 )
