@@ -66,8 +66,6 @@ final class AmqpPipelineSuite extends AmqpSuite {
 
   private val bodies = List.range(0, 20).map(index => Message.of(s"body-$index"))
 
-  // The timings are reported, never asserted: against a broker on the same
-  // host a round trip is too small to gate a build on (R-38).
   test("twenty publishes in flight together each get their own confirmation") {
     val destination = queue("pipelined")
     AmqpTestSupport.broker().use { broker =>
