@@ -4,6 +4,8 @@ import cats.effect.kernel.{Async, Resource}
 import cats.effect.std.{Dispatcher, Mutex, Queue}
 import cats.syntax.all._
 import jakarta.jms.{
+  ExceptionListener,
+  JMSException,
   BytesMessage,
   Connection,
   DeliveryMode,
@@ -17,6 +19,7 @@ import jakarta.jms.{
 import kots.messaging._
 
 import java.nio.charset.StandardCharsets.UTF_8
+import java.util.concurrent.atomic.AtomicReference
 
 import scala.concurrent.duration._
 
@@ -25,6 +28,7 @@ object JmsBroker {
 
   private[jms] val classification: PartialFunction[Throwable, MqError] = {
     case error: JmsConsumerClosed => MqError.Closed(error.getMessage, Some(error))
+    case error: JmsConnectionFailed => MqError.Closed(error.getMessage, Some(error))
     case error: jakarta.jms.JMSSecurityException => MqError.Refused(error.getMessage, Some(error))
     case error: jakarta.jms.IllegalStateException => MqError.Closed(error.getMessage, Some(error))
     case error: jakarta.jms.JMSException => MqError.Transient(error.getMessage, Some(error))
@@ -91,18 +95,28 @@ object JmsBroker {
     entropy: Entropy[F],
   )(implicit F: Async[F]): Resource[F, Broker[F, Array[Byte]]] =
     Resource
-      .make(F.blocking {
-        val connection = factory.createConnection()
-        connection.start()
-        connection
-      })(connection => F.blocking(connection.close()))
-      .map(client => Classified.broker[F, Array[Byte]](new JmsBroker[F](client, settings, entropy))(told))
+      .eval(F.delay(new AtomicReference[Option[Throwable]](None)))
+      .flatMap(failure =>
+        Resource
+          .make(F.blocking {
+            val connection = factory.createConnection()
+            connection.setExceptionListener(new ExceptionListener {
+              def onException(error: JMSException): Unit = failure.set(Some(error))
+            })
+            connection.start()
+            connection
+          })(connection => F.blocking(connection.close()))
+          .map(client =>
+            Classified.broker[F, Array[Byte]](new JmsBroker[F](client, settings, entropy, failure))(told)
+          )
+      )
 }
 
 private final class JmsBroker[F[_]](
   connection: Connection,
   settings: JmsSettings,
   entropy: Entropy[F],
+  failure: AtomicReference[Option[Throwable]],
 )(implicit F: Async[F])
   extends Broker[F, Array[Byte]] {
 
@@ -213,7 +227,11 @@ private final class JmsBroker[F[_]](
           ).flatMap {
             case Some(message) => poll(room, taken :+ message)
             case None =>
-              open.get.ifM(F.pure(taken), F.raiseError(JmsConsumerClosed(destination.name)))
+              F.delay(failure.get).flatMap {
+                case Some(error) => F.raiseError(JmsConnectionFailed(destination.name, error))
+                case None =>
+                  open.get.ifM(F.pure(taken), F.raiseError(JmsConsumerClosed(destination.name)))
+              }
           }
         else
           arrivals.tryTake.flatMap {
