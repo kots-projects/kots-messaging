@@ -43,6 +43,16 @@ object CapabilityChecks {
     poll.timeoutTo(deadline, IO.pure(false))
   }
 
+  /** The failure a receive raises inside the window, polling until it does. */
+  def failsWithin(consumer: Consumer[IO, String], window: FiniteDuration): IO[Option[Throwable]] = {
+    lazy val poll: IO[Option[Throwable]] =
+      consumer.receive.attempt.flatMap {
+        case Left(error)     => IO.pure(Some(error))
+        case Right(delivery) => delivery.traverse_(_.release) *> IO.sleep(100.millis) *> poll
+      }
+    poll.timeoutTo(window, IO.pure(None))
+  }
+
   def batchWithin(
     consumer: Consumer[IO, String],
     size: Int,
