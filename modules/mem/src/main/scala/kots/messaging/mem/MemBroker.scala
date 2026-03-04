@@ -207,7 +207,9 @@ private final class MemBroker[F[_], A](
             held(current).fold(current) { lease =>
               val settled = current.copy(leased = current.leased - taken.id)
               lease.settings.deadLetter
-                .fold(settled)(parked => push(settled, parked, Pending(lease.envelope, now, None)))
+                .fold(settled)(parked =>
+                  push(settled, parked, Pending(lease.envelope, now, lease.messageExpiresAt)),
+                )
             }
           }
         }
@@ -297,7 +299,9 @@ private final class MemBroker[F[_], A](
     sample: Double,
   ): State[A] =
     if (envelope.attempt >= settings.maxAttempts)
-      settings.deadLetter.fold(current)(parked => push(current, parked, Pending(envelope, now, None)))
+      settings.deadLetter.fold(current)(parked =>
+        push(current, parked, Pending(envelope, now, messageExpiresAt)),
+      )
     else {
       val next = envelope.copy(attempt = envelope.attempt + 1, redelivered = true)
       push(
