@@ -31,6 +31,25 @@ object AmqpTestSupport {
       } finally connection.close()
     }
 
+  /** Binds a queue to a headers exchange that routes only messages carrying every given header. */
+  def bindHeaders(exchange: String, queue: String, headers: Map[String, String]): IO[Unit] =
+    IO.blocking {
+      val factory = new com.rabbitmq.client.ConnectionFactory()
+      factory.setUri(uri)
+      val connection = factory.newConnection()
+      try {
+        val channel = connection.createChannel()
+        try {
+          channel.exchangeDeclare(exchange, "headers", false, true, null)
+          val arguments = new java.util.HashMap[String, AnyRef]()
+          arguments.put("x-match", "all")
+          headers.foreach { case (name, value) => arguments.put(name, value) }
+          channel.queueBind(queue, exchange, "", arguments)
+          ()
+        } finally channel.close()
+      } finally connection.close()
+    }
+
   val settingsWithoutBackoff: ConsumerSettings =
     ConsumerSettings.default.withBackoff(Backoff.none)
 }
