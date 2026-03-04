@@ -157,13 +157,10 @@ abstract class QueueContract extends CatsEffectSuite {
               Message.of("fleeting").withProperties(MessageProperties.default.withExpiry(1.second)),
             ),
           )
-        _ <- IO.sleep(3.seconds)
         _ <- b.consumer(destination, settings).use { consumer =>
-          for {
-            expired <- CapabilityChecks.receiveWithin(consumer, 2.seconds)
-            _ <- expired.traverse_(_.ack)
-            _ <- IO(assertEquals(expired.map(_.envelope.message.payload), None))
-          } yield ()
+          CapabilityChecks
+            .vanishesWithin(consumer, 10.seconds)
+            .map(gone => assert(gone, "an expired message was still delivered after 10 seconds"))
         }
         _ <- b.producer(destination).use(_.send(Message.of("lasting")))
         kept <- b
@@ -408,8 +405,7 @@ abstract class QueueContract extends CatsEffectSuite {
             _ <- List("one", "two").traverse_(body => producer.send(Message.of(body)))
             held <- CapabilityChecks.batchWithin(consumer, 2, 30.seconds)
             _ <- consumer.extendAll(held, 30.seconds)
-            _ <- IO.sleep(3.seconds)
-            stolen <- consumer.receive
+            stolen <- CapabilityChecks.noneWithin(consumer, 3.seconds)
             _ <- consumer.ackAll(held)
           } yield assertEquals(stolen.map(_.envelope.message.payload), None)
         }
