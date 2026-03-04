@@ -12,7 +12,7 @@ object SqsTestSupport {
 
   val nonce: String = java.lang.Long.toHexString(System.nanoTime())
 
-  def settings: SqsSettings = SqsSettings.local(endpoint).withWaitTime(Duration.Zero)
+  def settings: SqsSettings = SqsSettings.local(endpoint).withWaitTime(Duration.Zero).withHeaderNames(Set("trace"))
 
   def broker: Resource[IO, Broker[IO, String]] =
     SqsBroker.bytes[IO](settings, Entropy.system[IO]).map(Transcode.broker(_, Codec.utf8))

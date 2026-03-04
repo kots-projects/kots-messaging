@@ -10,9 +10,13 @@ final case class SqsSettings(
   secretKey: String,
   waitTime: FiniteDuration,
   createIfMissing: Boolean,
+  headerNames: Set[String] = Set.empty,
 ) {
   def withWaitTime(timeout: FiniteDuration): SqsSettings = copy(waitTime = timeout)
   def withCreateIfMissing(create: Boolean): SqsSettings = copy(createIfMissing = create)
+
+  /** The headers a caller reads; only these are requested besides the adapter's own. */
+  def withHeaderNames(names: Set[String]): SqsSettings = copy(headerNames = names)
 }
 
 object SqsSettings {

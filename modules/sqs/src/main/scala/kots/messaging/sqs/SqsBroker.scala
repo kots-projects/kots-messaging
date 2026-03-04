@@ -105,6 +105,9 @@ object SqsBroker {
   private[sqs] val told: Throwable => Throwable =
     Classified.classify(classification.orElse(Classified.core))
 
+  private[sqs] def requestedAttributes(settings: SqsSettings): List[String] =
+    (reserved.toList ++ settings.headerNames.toList).distinct
+
   private[sqs] val recoverableCodes: Set[String] =
     Set("ServiceUnavailable", "ThrottlingException", "RequestThrottled", "InternalError")
 
@@ -246,7 +249,7 @@ private final class SqsBroker[F[_]](
                       .maxNumberOfMessages(room)
                       .waitTimeSeconds(wholeSeconds(settings.waitTime))
                       .visibilityTimeout(wholeSeconds(consumerSettings.lease))
-                      .messageAttributeNames("All")
+                      .messageAttributeNames(requestedAttributes(settings).asJava)
                       .messageSystemAttributeNames(
                         MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT
                       )
