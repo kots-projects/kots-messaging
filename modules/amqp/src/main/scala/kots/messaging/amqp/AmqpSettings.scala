@@ -9,11 +9,15 @@ final case class AmqpSettings(
   confirmTimeout: FiniteDuration,
   receiveTimeout: FiniteDuration,
   connectionName: Option[String],
+  queueType: Option[String] = None,
 ) {
   def withMandatory(required: Boolean): AmqpSettings = copy(mandatory = required)
   def withConfirmTimeout(timeout: FiniteDuration): AmqpSettings = copy(confirmTimeout = timeout)
   def withReceiveTimeout(timeout: FiniteDuration): AmqpSettings = copy(receiveTimeout = timeout)
   def withConnectionName(name: String): AmqpSettings = copy(connectionName = Some(name))
+
+  /** The broker's queue type for declared queues, e.g. quorum; None keeps the broker's own. */
+  def withQueueType(kind: String): AmqpSettings = copy(queueType = Some(kind))
 
   /** Endpoints to try in order; the first that answers is used. */
   def withUris(endpoints: List[String]): AmqpSettings = copy(uris = endpoints)

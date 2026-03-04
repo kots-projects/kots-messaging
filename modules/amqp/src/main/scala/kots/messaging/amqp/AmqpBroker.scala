@@ -145,6 +145,9 @@ private final class AmqpBroker[F[_]](
     val blocked: F[Option[String]] = F.delay(blockedState.get)
   }
 
+  private def typed(arguments: Map[String, AnyRef]): Map[String, AnyRef] =
+    settings.queueType.fold(arguments)(kind => arguments + ("x-queue-type" -> (kind: AnyRef)))
+
   val admin: Admin[F] = new Admin[F] {
 
     def depth(destination: Destination): F[Option[Long]] =
@@ -157,7 +160,7 @@ private final class AmqpBroker[F[_]](
     def declare(destination: Destination): F[Unit] =
       channelResource.use(channel =>
         F.blocking(
-          channel.queueDeclare(destination.name, true, false, false, Map.empty[String, AnyRef].asJava)
+          channel.queueDeclare(destination.name, true, false, false, typed(Map.empty[String, AnyRef]).asJava)
         ).void
       )
 
@@ -291,7 +294,7 @@ private final class AmqpBroker[F[_]](
             true,
             false,
             false,
-            queueArguments(consumerSettings.deadLetter).asJava,
+            typed(queueArguments(consumerSettings.deadLetter)).asJava,
           )
         ).as(true)
       )
@@ -313,7 +316,7 @@ private final class AmqpBroker[F[_]](
               true,
               false,
               false,
-              Map.empty[String, AnyRef].asJava,
+              typed(Map.empty[String, AnyRef]).asJava,
             )
           ).void
         )
