@@ -60,6 +60,8 @@ services:
       ARTEMIS_USER: artemis
       ARTEMIS_PASSWORD: artemis
       ANONYMOUS_LOGIN: "false"
+    tmpfs:
+      - /var/lib/artemis-instance/data:uid=1001,gid=1001,mode=0755
     healthcheck:
       test:
         - CMD
