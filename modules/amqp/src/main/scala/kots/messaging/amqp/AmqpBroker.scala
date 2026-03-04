@@ -41,7 +41,9 @@ object AmqpBroker {
   ): Resource[F, Broker[F, Array[Byte]]] =
     for {
       blocked <- Resource.eval(F.delay(new AtomicReference[Option[String]](None)))
-      connection <- Resource.make(connect[F](settings))(open => F.blocking(open.close()))
+      connection <- Resource.make(connect[F](settings).adaptError { case error => told(error) })(open =>
+        F.blocking(open.close())
+      )
       _ <- Resource.eval(
         F.blocking(
           connection.addBlockedListener(new BlockedListener {
