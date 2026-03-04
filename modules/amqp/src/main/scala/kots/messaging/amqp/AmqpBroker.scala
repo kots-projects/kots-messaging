@@ -92,6 +92,26 @@ object AmqpBroker {
 
   /** The id the message carries, else one derived from its content so a redelivery keeps it. */
   /** The tag a single multiple ack may name: no other held delivery lies at or below it. */
+  private[amqp] def toWire(header: Header): AnyRef =
+    header match {
+      case Header.Text(value)    => value
+      case Header.Whole(value)   => java.lang.Long.valueOf(value)
+      case Header.Real(value)    => java.lang.Double.valueOf(value)
+      case Header.Flag(value)    => java.lang.Boolean.valueOf(value)
+      case Header.Items(values)  => new java.util.ArrayList[AnyRef](values.map(toWire).asJava)
+    }
+
+  private[amqp] def fromWire(value: Any): Header =
+    value match {
+      case flag: java.lang.Boolean                                           => Header.Flag(flag)
+      case whole @ (_: java.lang.Integer | _: java.lang.Long | _: java.lang.Short | _: java.lang.Byte) =>
+        Header.Whole(whole.asInstanceOf[java.lang.Number].longValue)
+      case real @ (_: java.lang.Double | _: java.lang.Float) =>
+        Header.Real(real.asInstanceOf[java.lang.Number].doubleValue)
+      case items: java.util.List[_]                                          => Header.Items(items.asScala.toList.map(fromWire))
+      case other                                                             => Header.Text(other.toString)
+    }
+
   private[amqp] def multipleAckPoint(batch: Set[Long], held: Set[Long]): Option[Long] =
     Option.when(batch.nonEmpty && held.filter(_ <= batch.max).subsetOf(batch))(batch.max)
 
@@ -163,6 +183,7 @@ private final class AmqpBroker[F[_]](
       Capability.Topology,
       Capability.Expiry,
       Capability.Timestamp,
+      Capability.TypedHeaders,
     )
 
   val events: BrokerEvents[F] = new BrokerEvents[F] {
@@ -583,12 +604,14 @@ private final class AmqpBroker[F[_]](
     }
   /** Reads a pushed delivery. A header with no value is read as absent. */
   private def envelopeOf(pushed: Pushed): Envelope[Array[Byte]] = {
-    val headers = Option(pushed.properties.getHeaders)
-      .fold(Map.empty[String, String])(
+    val read: Map[String, Header] = Option(pushed.properties.getHeaders)
+      .fold(Map.empty[String, Header])(
         _.asScala.view
-          .collect { case (name, value) if value != null => name -> value.toString }
+          .collect { case (name, value) if value != null => name -> fromWire(value) }
           .toMap
       )
+    val headers = read.map { case (name, header) => name -> header.printed }
+    val typedRead = read.filter { case (_, header) => !header.isInstanceOf[Header.Text] }
     val attempt = headers.get(attemptHeader).flatMap(_.toIntOption).getOrElse(1)
     val id = identityOf(Option(pushed.properties.getMessageId), pushed.body, headers)
     val carried = MessageProperties(
@@ -608,6 +631,7 @@ private final class AmqpBroker[F[_]](
         headers - attemptHeader - keyHeader,
         headers.get(keyHeader).map(MessageKey.apply),
         carried,
+        typedRead - attemptHeader - keyHeader,
       ),
       attempt,
       pushed.redelivered,
@@ -631,7 +655,8 @@ private final class AmqpBroker[F[_]](
   ): F[MessageId] =
     F.delay(java.util.UUID.randomUUID().toString).flatMap { id =>
       val headers: Map[String, AnyRef] =
-        message.headers.map { case (name, value) => name -> (value: AnyRef) } ++
+        (message.headers -- message.typed.keys).map { case (name, value) => name -> (value: AnyRef) } ++
+          message.typed.map { case (name, header) => name -> toWire(header) } ++
           message.key.map(key => keyHeader -> (key.value: AnyRef)).toMap +
           (attemptHeader -> (attempt.toString: AnyRef))
       val carried = message.properties
