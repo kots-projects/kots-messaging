@@ -7,6 +7,9 @@ trait BrokerEvents[F[_]] {
 
   /** The reason while the broker is refusing to take publishes. */
   def blocked: F[Option[String]]
+
+  /** The condition while the connection recovered lately; a storm is one condition. */
+  def recovering: F[Option[String]]
 }
 
 object BrokerEvents {
@@ -15,5 +18,6 @@ object BrokerEvents {
   def quiet[F[_]](implicit F: Applicative[F]): BrokerEvents[F] =
     new BrokerEvents[F] {
       val blocked: F[Option[String]] = F.pure(None)
+      val recovering: F[Option[String]] = F.pure(None)
     }
 }

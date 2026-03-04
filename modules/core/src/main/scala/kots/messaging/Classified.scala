@@ -31,6 +31,7 @@ object Classified {
 
       val events: BrokerEvents[F] = new BrokerEvents[F] {
         val blocked: F[Option[String]] = underlying.events.blocked.adaptError { case e => classify(e) }
+        val recovering: F[Option[String]] = underlying.events.recovering.adaptError { case e => classify(e) }
       }
 
       val admin: Admin[F] = new Admin[F] {

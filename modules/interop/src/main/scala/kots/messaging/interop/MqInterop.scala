@@ -20,6 +20,7 @@ object MqInterop {
 
       val events: BrokerEvents[G] = new BrokerEvents[G] {
         val blocked: G[Option[String]] = fk(broker.events.blocked)
+        val recovering: G[Option[String]] = fk(broker.events.recovering)
       }
 
       val admin: Admin[G] = new Admin[G] {

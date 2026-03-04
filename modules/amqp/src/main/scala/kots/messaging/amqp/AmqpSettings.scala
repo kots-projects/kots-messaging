@@ -10,6 +10,7 @@ final case class AmqpSettings(
   receiveTimeout: FiniteDuration,
   connectionName: Option[String],
   queueType: Option[String] = None,
+  recoveryWindow: FiniteDuration = 30.seconds,
 ) {
   def withMandatory(required: Boolean): AmqpSettings = copy(mandatory = required)
   def withConfirmTimeout(timeout: FiniteDuration): AmqpSettings = copy(confirmTimeout = timeout)
@@ -17,6 +18,9 @@ final case class AmqpSettings(
   def withConnectionName(name: String): AmqpSettings = copy(connectionName = Some(name))
 
   /** The broker's queue type for declared queues, e.g. quorum; None keeps the broker's own. */
+  /** How long after a recovery the events port still reports it. */
+  def withRecoveryWindow(window: FiniteDuration): AmqpSettings = copy(recoveryWindow = window)
+
   def withQueueType(kind: String): AmqpSettings = copy(queueType = Some(kind))
 
   /** Endpoints to try in order; the first that answers is used. */
