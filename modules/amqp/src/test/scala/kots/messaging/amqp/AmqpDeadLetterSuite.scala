@@ -81,3 +81,29 @@ final class AmqpDeclaredDeadLetterSuite extends AmqpSuite {
     }
   }
 }
+
+final class AmqpExchangeSuite extends AmqpSuite {
+
+  test("a message published through a named exchange reaches the queue bound to it") {
+    val bound = queue("through-exchange")
+    val exchange = s"ex-${bound.name}"
+    val key = s"key-${bound.name}"
+    val through = Destination.on(exchange, key).fold(error => throw error, identity)
+    AmqpTestSupport.broker().use { broker =>
+      for {
+        _ <- broker.admin.declare(bound)
+        _ <- AmqpTestSupport.bind(exchange, key, bound.name)
+        received <- (
+          broker.producer(through),
+          broker.consumer(bound, AmqpTestSupport.settingsWithoutBackoff),
+        ).tupled.use { case (producer, consumer) =>
+          for {
+            _ <- producer.send(Message.of("via exchange"))
+            arrived <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
+            _ <- arrived.traverse_(_.ack)
+          } yield arrived.map(_.envelope.message.payload)
+        }
+      } yield assertEquals(received, Some("via exchange"))
+    }
+  }
+}
