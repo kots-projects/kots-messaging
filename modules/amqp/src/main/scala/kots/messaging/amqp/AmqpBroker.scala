@@ -551,6 +551,11 @@ private final class AmqpBroker[F[_]](
 
           val deadLetter: F[Unit] = park
 
+          val lost: Option[F[Unit]] =
+
+            Some((F.sleep(100.millis) *> F.delay(generation.get != born)).iterateUntil(identity).void)
+
+
           def extend(by: FiniteDuration): F[Unit] =
             F.raiseError(CapabilityUnsupported(Capability.LeaseExtension))
         }

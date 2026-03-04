@@ -214,6 +214,8 @@ private final class MemBroker[F[_], A](
           }
         }
 
+      val lost: Option[F[Unit]] = None
+
       def extend(by: FiniteDuration): F[Unit] =
         F.monotonic.flatMap { now =>
           state.update { current =>

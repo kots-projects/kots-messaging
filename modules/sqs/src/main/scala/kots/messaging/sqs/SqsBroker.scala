@@ -360,6 +360,9 @@ private final class SqsBroker[F[_]](
             queueUrl(parked).flatMap(parkedUrl => publish(parkedUrl, envelope.message, None))
           ) *> ack
 
+        val lost: Option[F[Unit]] = None
+
+
         def extend(by: FiniteDuration): F[Unit] =
           changeVisibility(url, handle, wholeSeconds(by))
       }

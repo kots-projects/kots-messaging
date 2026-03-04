@@ -12,6 +12,11 @@ trait Delivery[F[_], A] {
   def release: F[Unit]
   def deadLetter: F[Unit]
   def extend(by: FiniteDuration): F[Unit]
+
+  /** Completes when the delivery can no longer be settled, for instance after a reconnect; none when it
+    * cannot be lost.
+    */
+  def lost: Option[F[Unit]]
 }
 
 object Delivery {
@@ -23,6 +28,7 @@ object Delivery {
     def release: F[Unit] = underlying.release
     def deadLetter: F[Unit] = underlying.deadLetter
     def extend(by: FiniteDuration): F[Unit] = underlying.extend(by)
+    def lost: Option[F[Unit]] = underlying.lost
   }
 
   /** A delivery whose settlements run through a natural transformation. */
@@ -33,6 +39,7 @@ object Delivery {
     def release: G[Unit] = fk(underlying.release)
     def deadLetter: G[Unit] = fk(underlying.deadLetter)
     def extend(by: FiniteDuration): G[Unit] = fk(underlying.extend(by))
+    def lost: Option[G[Unit]] = underlying.lost.map(signal => fk(signal))
   }
 
   /** The same delivery with each settlement run through a natural transformation. */

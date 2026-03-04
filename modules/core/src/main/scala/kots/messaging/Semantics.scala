@@ -59,11 +59,13 @@ object Semantics {
       val renewal = (F.sleep(interval) *> delivery.extend(interval * 2)).foreverM[Unit]
       F.background(renewal).use(_ => bounded)
     }
-    F.guaranteeCase(renewed) {
+    val raced =
+      delivery.lost.fold(renewed.map(Option(_)))(signal => F.race(renewed, signal).map(_.left.toOption))
+    F.guaranteeCase(raced) {
       case Outcome.Succeeded(_) => F.unit
       case Outcome.Canceled()   => delivery.release
       case Outcome.Errored(_)   => delivery.reject
-    }.flatMap(settle(delivery, _))
+    }.flatMap(_.traverse_(settle(delivery, _)))
       .as(delivery.envelope)
   }
 
@@ -86,5 +88,6 @@ object Semantics {
       val release: F[Unit] = F.unit
       val deadLetter: F[Unit] = F.unit
       def extend(by: FiniteDuration): F[Unit] = F.unit
+      val lost: Option[F[Unit]] = delivery.lost
     }
 }
