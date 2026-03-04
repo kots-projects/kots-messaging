@@ -51,7 +51,7 @@ lazy val sqs = project
   .in(file("modules/sqs"))
   .settings(commonSettings)
   .settings(name := "kots-messaging-sqs")
-  .settings(libraryDependencies += awsSqs)
+  .settings(libraryDependencies ++= Seq(awsSqs, elasticmqEmbedded))
   .settings(Test / fork := true)
   .dependsOn(core % "compile->compile;test->test")
 

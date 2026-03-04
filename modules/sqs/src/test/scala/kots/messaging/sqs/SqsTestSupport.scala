@@ -8,7 +8,18 @@ import scala.concurrent.duration._
 
 object SqsTestSupport {
 
-  val endpoint: String = sys.env.getOrElse("SQS_ENDPOINT", "http://127.0.0.1:9324")
+  /** The service named by SQS_ENDPOINT, else one started in this process. */
+  lazy val endpoint: String =
+    sys.env.getOrElse(
+      "SQS_ENDPOINT", {
+        val server = org.elasticmq.rest.sqs.SQSRestServerBuilder
+          .withPort(0)
+          .withInterface("127.0.0.1")
+          .start()
+        val started = server.waitUntilStarted()
+        s"http://127.0.0.1:${started.localAddress.getPort}"
+      },
+    )
 
   val nonce: String = java.lang.Long.toHexString(System.nanoTime())
 
