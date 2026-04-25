@@ -28,7 +28,7 @@ object MqStream {
   def drain[F[_], A](
     consumer: Consumer[F, A],
     chunkSize: Int,
-  )(implicit F: Temporal[F]): Stream[F, Delivery[F, A]] =
+  ): Stream[F, Delivery[F, A]] =
     Stream
       .repeatEval(consumer.receiveBatch(chunkSize))
       .takeWhile(_.nonEmpty)
