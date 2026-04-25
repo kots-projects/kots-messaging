@@ -1,6 +1,6 @@
 package kots.messaging.mem
 
-import cats.effect.kernel.{Ref, Resource, Temporal}
+import cats.effect.kernel.{Deferred, Ref, Resource, Temporal}
 import cats.effect.syntax.all._
 import cats.syntax.all._
 import kots.messaging._
@@ -11,13 +11,22 @@ import scala.concurrent.duration.{Duration, FiniteDuration}
 object MemBroker {
 
   def create[F[_], A](entropy: Entropy[F])(implicit F: Temporal[F]): F[Broker[F, A]] =
-    F.ref(State.empty[A]).map(new MemBroker[F, A](_, entropy))
+    built[F, A](entropy, Duration.Zero).widen
+
+  /** A broker whose receive waits up to `wait` for a message to become ready. */
+  def waiting[F[_], A](entropy: Entropy[F], wait: FiniteDuration)(implicit F: Temporal[F]): F[Broker[F, A]] =
+    built[F, A](entropy, wait).widen
+
+  private def built[F[_], A](entropy: Entropy[F], wait: FiniteDuration)(implicit
+    F: Temporal[F],
+  ): F[MemBroker[F, A]] =
+    (F.ref(State.empty[A]), F.deferred[Unit].flatMap(F.ref(_))).mapN(new MemBroker[F, A](_, entropy, wait, _))
 
   /** A broker that also returns expired leases every `every`, until release. */
   def swept[F[_], A](entropy: Entropy[F], every: FiniteDuration)(implicit
     F: Temporal[F],
   ): Resource[F, Broker[F, A]] =
-    Resource.eval(F.ref(State.empty[A]).map(new MemBroker[F, A](_, entropy))).flatTap { broker =>
+    Resource.eval(built[F, A](entropy, Duration.Zero)).flatTap { broker =>
       (F.sleep(every) *> broker.sweepNow).foreverM[Unit].background
     }
 
@@ -55,6 +64,8 @@ object MemBroker {
 private final class MemBroker[F[_], A](
   state: Ref[F, MemBroker.State[A]],
   entropy: Entropy[F],
+  patience: FiniteDuration,
+  arrival: Ref[F, Deferred[F, Unit]],
 )(implicit F: Temporal[F])
     extends Broker[F, A] {
 
@@ -111,16 +122,18 @@ private final class MemBroker[F[_], A](
 
       def sendAfter(message: Message[A], delay: FiniteDuration): F[MessageId] =
         F.monotonic.flatMap { now =>
-          state.modify { current =>
-            val id = MessageId((current.published + 1).toString)
-            val visibleAt = if (delay > Duration.Zero) now + delay else now
-            val pending = Pending(
-              Envelope(id, message, 1, redelivered = false),
-              visibleAt,
-              message.properties.expiry.map(after => now + after),
-            )
-            (push(current, destination, pending).copy(published = current.published + 1), id)
-          }
+          state
+            .modify { current =>
+              val id = MessageId((current.published + 1).toString)
+              val visibleAt = if (delay > Duration.Zero) now + delay else now
+              val pending = Pending(
+                Envelope(id, message, 1, redelivered = false),
+                visibleAt,
+                message.properties.expiry.map(after => now + after),
+              )
+              (push(current, destination, pending).copy(published = current.published + 1), id)
+            }
+            .flatTap(_ => wake)
         }
     })
 
@@ -146,6 +159,25 @@ private final class MemBroker[F[_], A](
           def receive: F[Option[Delivery[F, A]]] = receiveBatch(1).map(_.headOption)
 
           def receiveBatch(max: Int): F[List[Delivery[F, A]]] =
+            if (patience <= Duration.Zero) attempt(max)
+            else F.monotonic.flatMap(start => waiting(max, start + patience))
+
+          private def waiting(max: Int, deadline: FiniteDuration): F[List[Delivery[F, A]]] =
+            arrival.get.flatMap { signal =>
+              attempt(max).flatMap {
+                case Nil =>
+                  (F.monotonic, state.get).flatMapN { (now, current) =>
+                    if (now >= deadline) F.pure(List.empty[Delivery[F, A]])
+                    else {
+                      val next = upcoming(current, destination, now).fold(deadline)(_ min deadline)
+                      F.race(signal.get, F.sleep(next - now)) *> waiting(max, deadline)
+                    }
+                  }
+                case taken => F.pure(taken)
+              }
+            }
+
+          private def attempt(max: Int): F[List[Delivery[F, A]]] =
             for {
               now <- F.monotonic
               sample <- entropy.nextDouble
@@ -196,6 +228,7 @@ private final class MemBroker[F[_], A](
 
             }
           }
+          _ <- wake
         } yield ()
 
       val release: F[Unit] =
@@ -209,7 +242,7 @@ private final class MemBroker[F[_], A](
               ),
             )
           }
-        }
+        } *> wake
 
       val deadLetter: F[Unit] =
         F.monotonic.flatMap { now =>
@@ -222,7 +255,7 @@ private final class MemBroker[F[_], A](
                 )
             }
           }
-        }
+        } *> wake
 
       val lost: Option[F[Unit]] = None
 
@@ -295,7 +328,18 @@ private final class MemBroker[F[_], A](
   }
 
   private[mem] def sweepNow: F[Unit] =
-    (F.monotonic, entropy.nextDouble).flatMapN((now, sample) => state.update(sweep(_, now, sample)))
+    (F.monotonic, entropy.nextDouble).flatMapN((now, sample) => state.update(sweep(_, now, sample))) *> wake
+
+  private def wake: F[Unit] =
+    F.deferred[Unit].flatMap(arrival.getAndSet).flatMap(_.complete(()).void)
+
+  private def upcoming(
+    current: State[A],
+    destination: Destination,
+    now: FiniteDuration,
+  ): Option[FiniteDuration] =
+    (current.ready.getOrElse(destination, Vector.empty).map(_.visibleAt) ++
+      current.leased.values.filter(_.destination == destination).map(_.expiresAt)).filter(_ > now).minOption
 
   private def sweep(current: State[A], now: FiniteDuration, sample: Double): State[A] = {
     val expired = current.leased.values.filter(_.expiresAt <= now).toList
