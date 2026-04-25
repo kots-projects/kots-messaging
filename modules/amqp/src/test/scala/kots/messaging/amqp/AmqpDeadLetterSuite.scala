@@ -143,14 +143,15 @@ final class AmqpBrokerRetrySuite extends AmqpSuite {
     AmqpTestSupport.broker(AmqpSettings.local(AmqpTestSupport.uri).withBrokerRetry(true)).use { broker =>
       for {
         _ <- AmqpTestSupport.retryLoop(main.name, retry.name, 1000)
-        outcome <- (broker.consumer(main, loop), broker.producer(main)).tupled.use { case (consumer, producer) =>
-          for {
-            sent <- producer.send(Message.of("again"))
-            first <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
-            _ <- first.traverse_(_.reject)
-            second <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
-            _ <- second.traverse_(_.ack)
-          } yield (sent, first, second)
+        outcome <- (broker.consumer(main, loop), broker.producer(main)).tupled.use {
+          case (consumer, producer) =>
+            for {
+              sent <- producer.send(Message.of("again"))
+              first <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
+              _ <- first.traverse_(_.reject)
+              second <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
+              _ <- second.traverse_(_.ack)
+            } yield (sent, first, second)
         }
         _ <- broker.admin.delete(retry)
       } yield {

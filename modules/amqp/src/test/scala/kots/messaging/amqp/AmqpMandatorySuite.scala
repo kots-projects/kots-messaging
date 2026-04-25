@@ -52,7 +52,8 @@ final class AmqpCorrelatedReturnSuite extends AmqpSuite {
       } yield {
         outcomes.foreach { case (n, outcome) =>
           if (n % 2 == 0) assert(outcome.isRight, s"routable publish $n failed: $outcome")
-          else assert(outcome.left.exists(_.isInstanceOf[MqError.Refused]), s"unroutable publish $n: $outcome")
+          else
+            assert(outcome.left.exists(_.isInstanceOf[MqError.Refused]), s"unroutable publish $n: $outcome")
         }
       }
     }

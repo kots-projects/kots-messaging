@@ -40,8 +40,9 @@ final class AmqpForeignHeaderSuite extends AmqpSuite {
     }
   }
 
-  /** Publishes with the client directly, because this library's own producer
-    * cannot express a header with no value. */
+  /** Publishes with the client directly, because this library's own producer cannot express a header with no
+    * value.
+    */
   private def publishRaw(destination: Destination, headers: Map[String, AnyRef]): IO[Unit] =
     IO.blocking {
       val factory = new com.rabbitmq.client.ConnectionFactory()

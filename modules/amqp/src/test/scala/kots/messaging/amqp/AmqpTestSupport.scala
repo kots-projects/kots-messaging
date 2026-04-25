@@ -66,7 +66,9 @@ object AmqpTestSupport {
       factory.newConnection().close()
     }.handleErrorWith(_ => IO.sleep(scala.concurrent.duration.DurationInt(500).millis) *> accepting)
 
-  /** A queue whose rejections dead-letter to a TTL queue that dead-letters back, as an operator would set it up. */
+  /** A queue whose rejections dead-letter to a TTL queue that dead-letters back, as an operator would set it
+    * up.
+    */
   def retryLoop(main: String, retry: String, ttlMillis: Int): IO[Unit] =
     IO.blocking {
       val factory = new com.rabbitmq.client.ConnectionFactory()

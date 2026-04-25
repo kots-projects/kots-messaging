@@ -44,15 +44,15 @@ object AmqpPublishFailed {
 
   /** No queue is bound to the routing key the publish named. */
   final case class Unroutable(routingKey: String, replyText: String)
-    extends AmqpPublishFailed(s"unroutable to $routingKey: $replyText")
+      extends AmqpPublishFailed(s"unroutable to $routingKey: $replyText")
 
   /** The destination exists but nothing is consuming from it. */
   final case class NoConsumers(routingKey: String, replyText: String)
-    extends AmqpPublishFailed(s"no consumers on $routingKey: $replyText")
+      extends AmqpPublishFailed(s"no consumers on $routingKey: $replyText")
 
   /** The exchange or queue the publish named does not exist. */
   final case class NotFound(routingKey: String, replyText: String)
-    extends AmqpPublishFailed(s"not found: $routingKey: $replyText")
+      extends AmqpPublishFailed(s"not found: $routingKey: $replyText")
 
   /** The broker refused the publish outright. */
   final case class Refused(reason: String) extends AmqpPublishFailed(reason)
@@ -65,14 +65,14 @@ object AmqpPublishFailed {
       case 312 => Unroutable(routingKey, replyText)
       case 313 => NoConsumers(routingKey, replyText)
       case 404 => NotFound(routingKey, replyText)
-      case _ => Refused(s"$replyCode $replyText on $routingKey")
+      case _   => Refused(s"$replyCode $replyText on $routingKey")
     }
 }
 
 /** Raised when a consumer is used after its channel has closed. */
 /** Raised when a delivery from before a broker recovery is settled after it. */
 final case class AmqpDeliveryStale(destination: String)
-  extends RuntimeException(s"a delivery of $destination predates the last broker recovery")
+    extends RuntimeException(s"a delivery of $destination predates the last broker recovery")
 
 final case class AmqpChannelClosed(destination: String)
-  extends RuntimeException(s"the channel serving $destination is closed")
+    extends RuntimeException(s"the channel serving $destination is closed")

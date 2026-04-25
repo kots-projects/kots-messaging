@@ -38,13 +38,13 @@ object AmqpBroker {
   )
 
   def bytes[F[_]](settings: AmqpSettings, entropy: Entropy[F])(implicit
-    F: Async[F]
+    F: Async[F],
   ): Resource[F, Broker[F, Array[Byte]]] =
     for {
       blocked <- Resource.eval(F.delay(new AtomicReference[Option[String]](None)))
       recoveries <- Resource.eval(F.delay(new AtomicReference[RecoveryWindow](RecoveryWindow.empty)))
       connection <- Resource.make(connect[F](settings).adaptError { case error => told(error) })(open =>
-        F.blocking(open.close())
+        F.blocking(open.close()),
       )
       _ <- Resource.eval(
         F.delay(connection match {
@@ -58,18 +58,18 @@ object AmqpBroker {
               }
             })
           case _ => ()
-        })
+        }),
       )
       _ <- Resource.eval(
         F.blocking(
           connection.addBlockedListener(new BlockedListener {
             def handleBlocked(reason: String): Unit = blocked.set(Some(reason))
             def handleUnblocked(): Unit = blocked.set(None)
-          })
-        )
+          }),
+        ),
       )
     } yield Classified.broker[F, Array[Byte]](
-      new AmqpBroker[F](connection, settings, entropy, blocked, recoveries)
+      new AmqpBroker[F](connection, settings, entropy, blocked, recoveries),
     )(told)
 
   /** Tries each endpoint in order; the first that answers is the one used. */
@@ -78,7 +78,7 @@ object AmqpBroker {
       remaining match {
         case Nil =>
           F.raiseError(
-            last.getOrElse(new IllegalArgumentException("no endpoint was given to connect to"))
+            last.getOrElse(new IllegalArgumentException("no endpoint was given to connect to")),
           )
         case uri :: rest =>
           F.blocking {
@@ -100,27 +100,29 @@ object AmqpBroker {
       .getOrElse(Nil)
       .collect { case entry: java.util.Map[_, _] => entry.asInstanceOf[java.util.Map[String, AnyRef]] }
       .filter(entry => Option(entry.get("reason")).exists(_.toString == "rejected"))
-      .map(entry => Option(entry.get("count")).collect { case count: java.lang.Number => count.intValue }.getOrElse(0))
+      .map(entry =>
+        Option(entry.get("count")).collect { case count: java.lang.Number => count.intValue }.getOrElse(0),
+      )
       .sum
 
   private[amqp] def toWire(header: Header): AnyRef =
     header match {
-      case Header.Text(value)    => value
-      case Header.Whole(value)   => java.lang.Long.valueOf(value)
-      case Header.Real(value)    => java.lang.Double.valueOf(value)
-      case Header.Flag(value)    => java.lang.Boolean.valueOf(value)
-      case Header.Items(values)  => new java.util.ArrayList[AnyRef](values.map(toWire).asJava)
+      case Header.Text(value)   => value
+      case Header.Whole(value)  => java.lang.Long.valueOf(value)
+      case Header.Real(value)   => java.lang.Double.valueOf(value)
+      case Header.Flag(value)   => java.lang.Boolean.valueOf(value)
+      case Header.Items(values) => new java.util.ArrayList[AnyRef](values.map(toWire).asJava)
     }
 
   private[amqp] def fromWire(value: Any): Header =
     value match {
-      case flag: java.lang.Boolean                                           => Header.Flag(flag)
+      case flag: java.lang.Boolean => Header.Flag(flag)
       case whole @ (_: java.lang.Integer | _: java.lang.Long | _: java.lang.Short | _: java.lang.Byte) =>
         Header.Whole(whole.asInstanceOf[java.lang.Number].longValue)
       case real @ (_: java.lang.Double | _: java.lang.Float) =>
         Header.Real(real.asInstanceOf[java.lang.Number].doubleValue)
-      case items: java.util.List[_]                                          => Header.Items(items.asScala.toList.map(fromWire))
-      case other                                                             => Header.Text(other.toString)
+      case items: java.util.List[_] => Header.Items(items.asScala.toList.map(fromWire))
+      case other                    => Header.Text(other.toString)
     }
 
   private[amqp] def multipleAckPoint(batch: Set[Long], held: Set[Long]): Option[Long] =
@@ -144,15 +146,16 @@ object AmqpBroker {
     }
 
   private[amqp] val classification: PartialFunction[Throwable, MqError] = {
-    case error: AmqpPublishFailed => MqError.Refused(error.getMessage, Some(error))
-    case error: AmqpChannelClosed => MqError.Closed(error.getMessage, Some(error))
-    case error: AmqpDeliveryStale => MqError.Closed(error.getMessage, Some(error))
+    case error: AmqpPublishFailed                          => MqError.Refused(error.getMessage, Some(error))
+    case error: AmqpChannelClosed                          => MqError.Closed(error.getMessage, Some(error))
+    case error: AmqpDeliveryStale                          => MqError.Closed(error.getMessage, Some(error))
     case error: com.rabbitmq.client.AlreadyClosedException => MqError.Closed(error.getMessage, Some(error))
-    case error: ShutdownSignalException => MqError.Closed(error.getMessage, Some(error))
-    case error: com.rabbitmq.client.AuthenticationFailureException => MqError.Refused(error.getMessage, Some(error))
+    case error: ShutdownSignalException                    => MqError.Closed(error.getMessage, Some(error))
+    case error: com.rabbitmq.client.AuthenticationFailureException =>
+      MqError.Refused(error.getMessage, Some(error))
     case error: com.rabbitmq.client.PossibleAuthenticationFailureException =>
       MqError.Refused(error.getMessage, Some(error))
-    case error: java.io.IOException => MqError.Transient(error.getMessage, Some(error))
+    case error: java.io.IOException                   => MqError.Transient(error.getMessage, Some(error))
     case error: java.util.concurrent.TimeoutException => MqError.Transient(error.getMessage, Some(error))
   }
 
@@ -171,7 +174,7 @@ object AmqpBroker {
 
   private[amqp] def queueArguments(deadLetter: Option[Destination]): Map[String, AnyRef] =
     deadLetter.fold(Map.empty[String, AnyRef])(parked =>
-      Map(deadLetterExchange -> "", deadLetterRoutingKey -> parked.name)
+      Map(deadLetterExchange -> "", deadLetterRoutingKey -> parked.name),
     )
 }
 
@@ -182,7 +185,7 @@ private final class AmqpBroker[F[_]](
   blockedState: AtomicReference[Option[String]],
   recoveries: AtomicReference[RecoveryWindow],
 )(implicit F: Async[F])
-  extends Broker[F, Array[Byte]] {
+    extends Broker[F, Array[Byte]] {
 
   import AmqpBroker._
 
@@ -200,7 +203,8 @@ private final class AmqpBroker[F[_]](
   val events: BrokerEvents[F] = new BrokerEvents[F] {
     val blocked: F[Option[String]] = F.delay(blockedState.get)
     val recovering: F[Option[String]] = F.delay(
-      recoveries.get.report(scala.concurrent.duration.Duration.fromNanos(System.nanoTime()), settings.recoveryWindow)
+      recoveries.get
+        .report(scala.concurrent.duration.Duration.fromNanos(System.nanoTime()), settings.recoveryWindow),
     )
   }
 
@@ -212,20 +216,20 @@ private final class AmqpBroker[F[_]](
     def depth(destination: Destination): F[Option[Long]] =
       channelResource
         .use(channel =>
-          F.blocking(Option(channel.queueDeclarePassive(destination.name).getMessageCount.toLong))
+          F.blocking(Option(channel.queueDeclarePassive(destination.name).getMessageCount.toLong)),
         )
         .recover { case _: Throwable => None }
 
     def declare(destination: Destination): F[Unit] =
       channelResource.use(channel =>
         F.blocking(
-          channel.queueDeclare(destination.name, true, false, false, typed(Map.empty[String, AnyRef]).asJava)
-        ).void
+          channel.queueDeclare(destination.name, true, false, false, typed(Map.empty[String, AnyRef]).asJava),
+        ).void,
       )
 
     def purge(destination: Destination): F[Option[Long]] =
       channelResource.use(channel =>
-        F.blocking(Option(channel.queuePurge(destination.name).getMessageCount.toLong))
+        F.blocking(Option(channel.queuePurge(destination.name).getMessageCount.toLong)),
       )
 
     def delete(destination: Destination): F[Unit] =
@@ -234,7 +238,7 @@ private final class AmqpBroker[F[_]](
 
   private def channelResource: Resource[F, Channel] =
     Resource.make(F.blocking(connection.createChannel()))(channel =>
-      F.blocking(if (channel.isOpen) channel.close()).recover { case _: AlreadyClosedException => () }
+      F.blocking(if (channel.isOpen) channel.close()).recover { case _: AlreadyClosedException => () },
     )
 
   private final class Confirming(
@@ -262,7 +266,7 @@ private final class AmqpBroker[F[_]](
       dispatcher <- Dispatcher.parallel[F](await = false)
       guard <- Resource.eval(Mutex[F])
       returned <- Resource.eval(
-        F.delay(new java.util.concurrent.ConcurrentHashMap[String, AmqpPublishFailed]())
+        F.delay(new java.util.concurrent.ConcurrentHashMap[String, AmqpPublishFailed]()),
       )
       pending <- Resource.eval(F.ref(Map.empty[Long, Deferred[F, Either[String, Unit]]]))
       publisher = new Confirming(channel, guard, returned, pending)
@@ -275,9 +279,9 @@ private final class AmqpBroker[F[_]](
             def handleNack(tag: Long, multiple: Boolean): Unit =
               settled(publisher.settle(tag, multiple, Left("the broker refused the publish")))
 
-            /** A confirmation arriving as this channel closes has no publish
-              * left to wait on, rather than raised out of a callback the
-              * client answers by closing the channel. */
+            /** A confirmation arriving as this channel closes has no publish left to wait on, rather than
+              * raised out of a callback the client answers by closing the channel.
+              */
             private def settled(settle: F[Unit]): Unit =
               try dispatcher.unsafeRunAndForget(settle)
               catch {
@@ -294,10 +298,10 @@ private final class AmqpBroker[F[_]](
               body: Array[Byte],
             ): Unit =
               Option(properties.getMessageId).foreach(id =>
-                returned.put(id, AmqpPublishFailed.returned(replyCode, replyText, routingKey))
+                returned.put(id, AmqpPublishFailed.returned(replyCode, replyText, routingKey)),
               )
           })
-        }
+        },
       )
     } yield publisher
 
@@ -312,7 +316,7 @@ private final class AmqpBroker[F[_]](
         publish(publisher, destination.exchange.getOrElse(""), destination.name, message, 1, None)
 
       def sendBatch(
-        messages: List[Message[Array[Byte]]]
+        messages: List[Message[Array[Byte]]],
       ): F[List[Either[SendFailure, MessageId]]] =
         messages.traverse(message => send(message).attempt.map(_.leftMap(SendFailure.of)))
 
@@ -331,7 +335,7 @@ private final class AmqpBroker[F[_]](
                   deadLetterExchange -> "",
                   deadLetterRoutingKey -> destination.name,
                 ).asJava,
-              )
+              ),
             )
             .void
             .unlessA(known.contains(holding))
@@ -358,8 +362,8 @@ private final class AmqpBroker[F[_]](
             false,
             false,
             typed(queueArguments(consumerSettings.deadLetter)).asJava,
-          )
-        ).as(true)
+          ),
+        ).as(true),
       )
       .recover { case error if preconditionFailed(error) => false }
 
@@ -380,9 +384,9 @@ private final class AmqpBroker[F[_]](
               false,
               false,
               typed(Map.empty[String, AnyRef]).asJava,
-            )
-          ).void
-        )
+            ),
+          ).void,
+        ),
       )
       routed <- Resource.eval(declareConsumed(destination, consumerSettings))
       generation <- Resource.eval(F.delay(new java.util.concurrent.atomic.AtomicLong(0L)))
@@ -393,8 +397,8 @@ private final class AmqpBroker[F[_]](
               generation.incrementAndGet()
               ()
             }
-          })
-        )
+          }),
+        ),
       )
       inflight <- Resource.eval(F.ref(Set.empty[Long]))
       lastGeneration <- Resource.eval(F.delay(generation.get).flatMap(F.ref))
@@ -412,9 +416,9 @@ private final class AmqpBroker[F[_]](
               /** The broker ended the subscription, for instance by deleting the queue. */
               override def handleCancel(consumerTag: String): Unit = cancelled.set(true)
 
-              /** A delivery arriving as this consumer closes is left unsettled
-                * for the broker to send again, rather than raised out of a
-                * callback the client answers by closing the channel. */
+              /** A delivery arriving as this consumer closes is left unsettled for the broker to send again,
+                * rather than raised out of a callback the client answers by closing the channel.
+                */
               override def handleDelivery(
                 consumerTag: String,
                 envelope: com.rabbitmq.client.Envelope,
@@ -430,15 +434,15 @@ private final class AmqpBroker[F[_]](
                         properties,
                         body,
                         generation.get,
-                      )
-                    )
+                      ),
+                    ),
                   )
                 catch {
                   case _: IllegalStateException => ()
                 }
             },
-          )
-        )
+          ),
+        ),
       )(tag => F.blocking(channel.basicCancel(tag)).attempt.void)
     } yield new Consumer[F, Array[Byte]] {
 
@@ -449,14 +453,14 @@ private final class AmqpBroker[F[_]](
       def receiveBatch(max: Int): F[List[Delivery[F, Array[Byte]]]] =
         receiving.lock.surround(
           for {
-          now <- F.delay(generation.get)
-          last <- lastGeneration.getAndSet(now)
-          _ <- inflight.set(Set.empty).whenA(last != now)
-          held <- inflight.get
-          room = math.max(0, math.min(max, consumerSettings.prefetch - held.size))
-          taken <- fetch(room, Nil)
-          _ <- inflight.update(_ ++ taken.map(_.tag))
-        } yield taken.map(pushed => new Valid(new Held(pushed)): Delivery[F, Array[Byte]])
+            now <- F.delay(generation.get)
+            last <- lastGeneration.getAndSet(now)
+            _ <- inflight.set(Set.empty).whenA(last != now)
+            held <- inflight.get
+            room = math.max(0, math.min(max, consumerSettings.prefetch - held.size))
+            taken <- fetch(room, Nil)
+            _ <- inflight.update(_ ++ taken.map(_.tag))
+          } yield taken.map(pushed => new Valid(new Held(pushed)): Delivery[F, Array[Byte]]),
         )
 
       def ackAll(deliveries: List[Delivery[F, Array[Byte]]]): F[Unit] = {
@@ -479,11 +483,9 @@ private final class AmqpBroker[F[_]](
                 case Some(highest) =>
                   F.blocking(channel.basicAck(highest, true)) *> inflight.update(_ -- tags)
                 case None =>
-                  tags.traverse_(tag =>
-                    F.blocking(channel.basicAck(tag, false)) *> inflight.update(_ - tag)
-                  )
+                  tags.traverse_(tag => F.blocking(channel.basicAck(tag, false)) *> inflight.update(_ - tag))
               }
-            }
+            },
           )
 
       def rejectAll(deliveries: List[Delivery[F, Array[Byte]]]): F[Unit] =
@@ -505,16 +507,16 @@ private final class AmqpBroker[F[_]](
             F.pure(Option.empty[Pushed]),
           ).flatMap {
             case Some(pushed) if pushed.generation != generation.get => fetch(room, taken)
-            case Some(pushed) => fetch(room, taken :+ pushed)
-            case None =>
+            case Some(pushed)                                        => fetch(room, taken :+ pushed)
+            case None                                                =>
               F.blocking(channel.isOpen && !cancelled.get)
                 .ifM(F.pure(taken), F.raiseError(AmqpChannelClosed(destination.name)))
           }
         else
           arrivals.tryTake.flatMap {
             case Some(pushed) if pushed.generation != generation.get => fetch(room, taken)
-            case Some(pushed) => fetch(room, taken :+ pushed)
-            case None => F.pure(taken)
+            case Some(pushed)                                        => fetch(room, taken :+ pushed)
+            case None                                                => F.pure(taken)
           }
 
       private val holding: String = s"${destination.name}.delay"
@@ -530,9 +532,9 @@ private final class AmqpBroker[F[_]](
               Map[String, AnyRef](
                 deadLetterExchange -> "",
                 deadLetterRoutingKey -> destination.name,
-              )
+              ),
             ).asJava,
-          )
+          ),
         ).void
 
       /** Makes the message due again after the delay without holding the caller. */
@@ -540,8 +542,7 @@ private final class AmqpBroker[F[_]](
         guard.lock.surround(holdingDeclared) *>
           publish(publisher, "", holding, message, attempt, Some(delay.toMillis.max(0L).toString)).void
 
-      private final class Valid(held: Held)
-        extends Delivery.Delegating[F, Array[Byte], Array[Byte]](held) {
+      private final class Valid(held: Held) extends Delivery.Delegating[F, Array[Byte], Array[Byte]](held) {
         val envelope: Envelope[Array[Byte]] = held.envelope
         val tag: Long = held.tag
         val born: Long = held.born
@@ -559,71 +560,70 @@ private final class AmqpBroker[F[_]](
 
       private final class Held(pushed: Pushed) extends Delivery[F, Array[Byte]] {
 
-          val tag: Long = pushed.tag
+        val tag: Long = pushed.tag
 
-          val born: Long = pushed.generation
+        val born: Long = pushed.generation
 
-          val envelope: Envelope[Array[Byte]] = envelopeOf(pushed)
+        val envelope: Envelope[Array[Byte]] = envelopeOf(pushed)
 
-          val ack: F[Unit] =
+        val ack: F[Unit] =
+          guard.lock.surround(
+            F.blocking(channel.basicAck(tag, false)) *> inflight.update(_ - tag),
+          )
+
+        private val park: F[Unit] =
+          if (routed || consumerSettings.deadLetter.isEmpty)
             guard.lock.surround(
-              F.blocking(channel.basicAck(tag, false)) *> inflight.update(_ - tag)
+              F.blocking(channel.basicReject(tag, false)) *> inflight.update(_ - tag),
+            )
+          else
+            consumerSettings.deadLetter.traverse_(parked =>
+              publish(publisher, "", parked.name, envelope.message, envelope.attempt, None),
+            ) *> guard.lock.surround(
+              F.blocking(channel.basicAck(tag, false)) *> inflight.update(_ - tag),
             )
 
-          private val park: F[Unit] =
-            if (routed || consumerSettings.deadLetter.isEmpty)
-              guard.lock.surround(
-                F.blocking(channel.basicReject(tag, false)) *> inflight.update(_ - tag)
-              )
-            else
-              consumerSettings.deadLetter.traverse_(parked =>
-                publish(publisher, "", parked.name, envelope.message, envelope.attempt, None)
-              ) *> guard.lock.surround(
-                F.blocking(channel.basicAck(tag, false)) *> inflight.update(_ - tag)
-              )
-
-          val reject: F[Unit] =
-            if (envelope.attempt >= consumerSettings.maxAttempts) park
-            else if (settings.brokerRetry)
-              guard.lock.surround(
-                F.blocking(channel.basicReject(tag, false)) *> inflight.update(_ - tag)
-              )
-            else
-              for {
-                sample <- entropy.nextDouble
-                delay = consumerSettings.backoff.delay(envelope.attempt, sample)
-                _ <-
-                  if (delay <= Duration.Zero)
-                    publish(publisher, "", destination.name, envelope.message, envelope.attempt + 1, None).void
-                  else holdFor(delay, envelope.message, envelope.attempt + 1)
-                _ <- guard.lock.surround(
-                  F.blocking(channel.basicAck(tag, false)) *> inflight.update(_ - tag)
-                )
-              } yield ()
-
-          val release: F[Unit] =
+        val reject: F[Unit] =
+          if (envelope.attempt >= consumerSettings.maxAttempts) park
+          else if (settings.brokerRetry)
             guard.lock.surround(
-              F.blocking(channel.basicNack(tag, false, true)) *> inflight.update(_ - tag)
+              F.blocking(channel.basicReject(tag, false)) *> inflight.update(_ - tag),
             )
+          else
+            for {
+              sample <- entropy.nextDouble
+              delay = consumerSettings.backoff.delay(envelope.attempt, sample)
+              _ <-
+                if (delay <= Duration.Zero)
+                  publish(publisher, "", destination.name, envelope.message, envelope.attempt + 1, None).void
+                else holdFor(delay, envelope.message, envelope.attempt + 1)
+              _ <- guard.lock.surround(
+                F.blocking(channel.basicAck(tag, false)) *> inflight.update(_ - tag),
+              )
+            } yield ()
 
-          val deadLetter: F[Unit] = park
+        val release: F[Unit] =
+          guard.lock.surround(
+            F.blocking(channel.basicNack(tag, false, true)) *> inflight.update(_ - tag),
+          )
 
-          val lost: Option[F[Unit]] =
+        val deadLetter: F[Unit] = park
 
-            Some((F.sleep(100.millis) *> F.delay(generation.get != born)).iterateUntil(identity).void)
+        val lost: Option[F[Unit]] =
+          Some((F.sleep(100.millis) *> F.delay(generation.get != born)).iterateUntil(identity).void)
 
-
-          def extend(by: FiniteDuration): F[Unit] =
-            F.raiseError(CapabilityUnsupported(Capability.LeaseExtension))
-        }
+        def extend(by: FiniteDuration): F[Unit] =
+          F.raiseError(CapabilityUnsupported(Capability.LeaseExtension))
+      }
     }
+
   /** Reads a pushed delivery. A header with no value is read as absent. */
   private def envelopeOf(pushed: Pushed): Envelope[Array[Byte]] = {
     val read: Map[String, Header] = Option(pushed.properties.getHeaders)
       .fold(Map.empty[String, Header])(
         _.asScala.view
           .collect { case (name, value) if value != null => name -> fromWire(value) }
-          .toMap
+          .toMap,
       )
     val headers = read.map { case (name, header) => name -> header.printed }
     val typedRead = read.filter { case (_, header) => !header.isInstanceOf[Header.Text] }
@@ -700,7 +700,7 @@ private final class AmqpBroker[F[_]](
             _ <- publisher.pending.update(_ + (sequence -> confirmation))
             _ <- F.blocking(
               publisher.channel
-                .basicPublish(exchange, routingKey, settings.mandatory, properties, message.payload)
+                .basicPublish(exchange, routingKey, settings.mandatory, properties, message.payload),
             )
           } yield ()
         }
@@ -710,8 +710,8 @@ private final class AmqpBroker[F[_]](
           refusal <- F.delay(blockedState.get)
           _ <- refusal.traverse_(reason =>
             F.raiseError[Unit](
-              AmqpPublishFailed.Refused(s"the broker is blocking publishes: $reason")
-            )
+              AmqpPublishFailed.Refused(s"the broker is blocking publishes: $reason"),
+            ),
           )
           confirmation <- publisher.guard.lock.surround(send)
           outcome <- F.timeoutTo(
@@ -731,7 +731,7 @@ private final class AmqpBroker[F[_]](
         awaited,
         settings.confirmTimeout * 2,
         F.raiseError[MessageId](
-          AmqpPublishFailed.NotConfirmed("the broker did not take the publish in time")
+          AmqpPublishFailed.NotConfirmed("the broker did not take the publish in time"),
         ),
       )
     }
