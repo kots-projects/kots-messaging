@@ -37,15 +37,15 @@ object JmsBroker {
   private[jms] val told: Throwable => Throwable =
     Classified.classify(classification.orElse(Classified.core))
 
-  private[jms] def payloadOf(message: JmsMessage): Array[Byte] =
+  /** The bytes of a bytes or text body, or the kind of body it is instead. */
+  private[jms] def payloadOf(message: JmsMessage): Either[String, Array[Byte]] =
     message match {
       case bytes: BytesMessage =>
         val body = new Array[Byte](bytes.getBodyLength.toInt)
         bytes.readBytes(body)
-        body
-      case text: TextMessage => Option(text.getText).getOrElse("").getBytes(UTF_8)
-      case other =>
-        throw new IllegalArgumentException(s"unsupported JMS body: ${other.getClass.getSimpleName}")
+        Right(body)
+      case text: TextMessage => Right(Option(text.getText).getOrElse("").getBytes(UTF_8))
+      case other             => Left(other.getClass.getSimpleName)
     }
 
   private[jms] val attemptProperty = "x_mq_attempt"
@@ -200,8 +200,11 @@ private final class JmsBroker[F[_]](
           held <- inflight.get
           room = math.max(0, math.min(max, consumerSettings.prefetch - held.size))
           messages <- poll(room, Nil)
-          _ <- inflight.update(_ ++ messages.map(_.getJMSMessageID))
-        } yield messages.map(delivered(_, destination, consumerSettings))
+          kept <- messages.traverseFilter(message =>
+            payloadOf(message).fold(_ => park(message).as(Option.empty[(JmsMessage, Array[Byte])]), body => F.pure(Option((message, body)))),
+          )
+          _ <- inflight.update(_ ++ kept.map(_._1.getJMSMessageID))
+        } yield kept.map { case (message, body) => delivered(message, body, destination, consumerSettings) }
         )
 
       def ackAll(deliveries: List[Delivery[F, Array[Byte]]]): F[Unit] =
@@ -239,14 +242,24 @@ private final class JmsBroker[F[_]](
             case None => F.pure(taken)
           }
 
+      private def park(message: JmsMessage): F[Unit] =
+        consumerSettings.deadLetter.traverse_(parked =>
+          retryGuard.lock.surround(F.blocking {
+            val sender = retrySession.createProducer(retrySession.createQueue(parked.name))
+            try sender.send(message)
+            finally sender.close()
+          }),
+        ) *> F.blocking(message.acknowledge())
+
       private def delivered(
         message: JmsMessage,
+        payload: Array[Byte],
         destination: Destination,
         consumerSettings: ConsumerSettings,
       ): Delivery[F, Array[Byte]] =
         new Delivery[F, Array[Byte]] {
 
-          val envelope: Envelope[Array[Byte]] = envelopeOf(message)
+          val envelope: Envelope[Array[Byte]] = envelopeOf(message, payload)
 
           val ack: F[Unit] =
             F.blocking(message.acknowledge()) *> inflight.update(_ - message.getJMSMessageID)
@@ -299,7 +312,7 @@ private final class JmsBroker[F[_]](
           .use(sender => publish(retrySession, sender, retryGuard, message, attempt, delay).void)
     }
 
-  private def envelopeOf(message: JmsMessage): Envelope[Array[Byte]] = {
+  private def envelopeOf(message: JmsMessage, payload: Array[Byte]): Envelope[Array[Byte]] = {
     val names = message.getPropertyNames
     val properties = Iterator
       .continually(if (names.hasMoreElements) Some(names.nextElement().toString) else None)
@@ -308,7 +321,6 @@ private final class JmsBroker[F[_]](
       .map(name => name -> message.getStringProperty(name))
       .filter { case (_, value) => value != null }
       .toMap
-    val payload = payloadOf(message)
     val attempt = properties.get(attemptProperty).flatMap(_.toIntOption).getOrElse(1)
     val headers = properties.toList.flatMap { case (property, value) =>
       headerOf(property).map(_ -> value)

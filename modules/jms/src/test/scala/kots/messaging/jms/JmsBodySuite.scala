@@ -10,14 +10,14 @@ final class JmsBodySuite extends FunSuite {
   test("a text message from another client reads as its bytes") {
     val message = new ActiveMQTextMessage()
     message.setText("привет")
-    assertEquals(new String(JmsBroker.payloadOf(message), UTF_8), "привет")
+    assertEquals(JmsBroker.payloadOf(message).map(new String(_, UTF_8)), Right("привет"))
   }
 
   test("a text message with no text reads as no bytes") {
-    assertEquals(JmsBroker.payloadOf(new ActiveMQTextMessage()).toList, Nil)
+    assertEquals(JmsBroker.payloadOf(new ActiveMQTextMessage()).map(_.toList), Right(Nil))
   }
 
-  test("a body of an unsupported kind fails rather than reading as empty") {
-    intercept[IllegalArgumentException](JmsBroker.payloadOf(new ActiveMQMapMessage()))
+  test("a body of an unsupported kind is refused rather than read as empty") {
+    assertEquals(JmsBroker.payloadOf(new ActiveMQMapMessage()), Left("ActiveMQMapMessage"))
   }
 }
