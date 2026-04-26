@@ -8,7 +8,7 @@ import scala.concurrent.duration.FiniteDuration
 /** Carries the algebra from the bytes on the wire to a typed payload. */
 object Transcode {
 
-  def producer[F[_], A](underlying: Producer[F, Array[Byte]], codec: Codec[A]): Producer[F, A] =
+  def producer[F[_], A](underlying: Producer[F, Array[Byte]], codec: Encoder[A]): Producer[F, A] =
     new Producer[F, A] {
       def send(message: Message[A]): F[MessageId] = underlying.send(encode(message, codec))
 
@@ -33,7 +33,7 @@ object Transcode {
 
   def consumer[F[_], A](
     underlying: Consumer[F, Array[Byte]],
-    codec: Codec[A],
+    codec: Decoder[A],
     policy: Undecodable = Undecodable.DeadLetter,
   )(implicit F: MonadThrow[F]): Consumer[F, A] =
     new Consumer[F, A] {
@@ -120,7 +120,7 @@ object Transcode {
         underlying.consumer(destination, settings).map(Transcode.consumer(_, codec, policy))
     }
 
-  private def encode[A](message: Message[A], codec: Codec[A]): Message[Array[Byte]] =
+  private def encode[A](message: Message[A], codec: Encoder[A]): Message[Array[Byte]] =
     message.as(codec.encode(message.payload))
 
   private def typed[F[_], A](

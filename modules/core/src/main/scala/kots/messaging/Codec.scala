@@ -1,16 +1,45 @@
 package kots.messaging
 
-import cats.Invariant
+import cats.{Contravariant, Functor, Invariant}
 
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets.UTF_8
 import scala.util.Try
 
-/** Codec between a typed payload and the bytes on the wire; decode parses. */
-trait Codec[A] {
+/** Writes a typed payload as the bytes on the wire. */
+trait Encoder[-A] {
   def encode(value: A): Array[Byte]
+}
+
+/** Reads a typed payload from the bytes on the wire; reading parses. */
+trait Decoder[+A] {
   def decode(bytes: Array[Byte]): Either[CodecError, A]
+}
+
+/** Codec between a typed payload and the bytes on the wire; decode parses. */
+trait Codec[A] extends Encoder[A] with Decoder[A]
+
+object Encoder {
+
+  implicit val contravariant: Contravariant[Encoder] =
+    new Contravariant[Encoder] {
+      def contramap[A, B](fa: Encoder[A])(f: B => A): Encoder[B] =
+        new Encoder[B] {
+          def encode(value: B): Array[Byte] = fa.encode(f(value))
+        }
+    }
+}
+
+object Decoder {
+
+  implicit val functor: Functor[Decoder] =
+    new Functor[Decoder] {
+      def map[A, B](fa: Decoder[A])(f: A => B): Decoder[B] =
+        new Decoder[B] {
+          def decode(bytes: Array[Byte]): Either[CodecError, B] = fa.decode(bytes).map(f)
+        }
+    }
 }
 
 /** Decode failure; the description never carries payload contents. */
