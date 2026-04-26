@@ -87,11 +87,12 @@ object CapabilityChecks {
 
   def delay(producer: Producer[IO, String], consumer: Consumer[IO, String]): IO[Unit] =
     for {
+      sent <- IO.monotonic
       _ <- producer.sendAfter(Message.of("delayed"), 1.second)
-      early <- consumer.receive
-      _ <- require(early.isEmpty, "a delayed message was visible at once")
       late <- receiveWithin(consumer, 10.seconds)
+      seen <- IO.monotonic
       _ <- require(late.nonEmpty, "a delayed message never became visible")
+      _ <- require(seen - sent >= 1.second, "a delayed message was visible before its delay")
       _ <- late.traverse_(_.ack)
     } yield ()
 
