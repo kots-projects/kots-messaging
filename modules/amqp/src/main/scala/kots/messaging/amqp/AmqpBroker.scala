@@ -56,12 +56,12 @@ object AmqpBroker {
         F.delay(connection match {
           case recoverable: com.rabbitmq.client.Recoverable =>
             recoverable.addRecoveryListener(new com.rabbitmq.client.RecoveryListener {
-              def handleRecovery(recovered: com.rabbitmq.client.Recoverable): Unit = ()
-              def handleRecoveryStarted(started: com.rabbitmq.client.Recoverable): Unit = {
+              def handleRecovery(recovered: com.rabbitmq.client.Recoverable): Unit = {
                 val at = scala.concurrent.duration.Duration.fromNanos(System.nanoTime())
                 recoveries.updateAndGet(_.record(at))
                 ()
               }
+              def handleRecoveryStarted(started: com.rabbitmq.client.Recoverable): Unit = ()
             })
           case _ => ()
         }),
