@@ -81,13 +81,15 @@ object AmqpBroker {
   /** A broker confirmation: its tag, whether it covers lower tags, the outcome. */
   private[amqp] final case class Confirmation(tag: Long, multiple: Boolean, outcome: Either[String, Unit])
 
-  /** Settles confirmations in arrival order; a failure goes to `failed`. */
+  /** Settles confirmations in order; a failure goes to `failed`, never out. */
   private[amqp] def drained[F[_]](
     arrivals: Queue[F, Confirmation],
     settle: Confirmation => F[Unit],
     failed: Throwable => F[Unit],
   )(implicit F: Async[F]): F[Unit] =
-    arrivals.take.flatMap(confirmation => settle(confirmation).handleErrorWith(failed)).foreverM[Unit]
+    arrivals.take
+      .flatMap(confirmation => settle(confirmation).handleErrorWith(e => failed(e).handleError(_ => ())))
+      .foreverM[Unit]
 
   /** Tries each endpoint in order; the first that answers is the one used. */
   private def connect[F[_]](settings: AmqpSettings)(implicit F: Async[F]): F[Connection] = {
