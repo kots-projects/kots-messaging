@@ -344,7 +344,14 @@ private final class MemBroker[F[_], A](
   private def sweep(current: State[A], now: FiniteDuration, sample: Double): State[A] = {
     val expired = current.leased.values.filter(_.expiresAt <= now).toList
     expired.foldLeft(current.copy(leased = current.leased -- expired.map(_.envelope.id))) { (acc, lease) =>
-      requeue(acc, lease.destination, lease.envelope, lease.messageExpiresAt, lease.settings, now, sample)
+      if (lease.envelope.attempt >= lease.settings.maxAttempts && lease.settings.deadLetter.isEmpty)
+        push(
+          acc,
+          lease.destination,
+          Pending(lease.envelope.copy(redelivered = true), now, lease.messageExpiresAt),
+        )
+      else
+        requeue(acc, lease.destination, lease.envelope, lease.messageExpiresAt, lease.settings, now, sample)
     }
   }
 
