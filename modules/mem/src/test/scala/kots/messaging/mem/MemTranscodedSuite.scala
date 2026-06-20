@@ -67,6 +67,26 @@ final class MemTranscodeFailureSuite extends CatsEffectSuite {
     } yield assertEquals(outcome, (List(1, 3), Some(1L)))
   }
 
+  test("a batch with an unreadable message and nowhere to park raises Poison and loses nothing") {
+    for {
+      raw <- MemBroker.create[IO, Array[Byte]](Entropy.const[IO](1.0))
+      typed = Transcode.broker(raw, ints)
+      outcome <- (
+        raw.producer(destination),
+        typed.consumer(destination, ConsumerSettings.default),
+      ).tupled.use { case (bytes, consumer) =>
+        for {
+          _ <- bytes.send(Message.of(ints.encode(1)))
+          _ <- bytes.send(Message.of(Codec.utf8.encode("bad")))
+          _ <- bytes.send(Message.of(ints.encode(3)))
+          failed <- consumer.receiveBatch(3).attempt
+          again <- consumer.receiveBatch(3)
+          _ <- again.traverse_(_.ack)
+        } yield (failed.left.toOption.map(_.getClass), again.map(_.envelope.message.payload).sorted)
+      }
+    } yield assertEquals(outcome, (Some(classOf[MqError.Poison]), List(1, 3)))
+  }
+
   test("the failing policy raises a parse error on receive") {
     for {
       raw <- MemBroker.create[IO, Array[Byte]](Entropy.const[IO](1.0))
@@ -134,7 +154,7 @@ final class MemStackedSuite extends QueueContract {
         raw
           .consumer(destination, settings)
           .evalMap(RateLimit.tokenBucket(_, 1000.0, 100))
-          .map(Transcode.consumer(_, Codec.utf8))
+          .map(Transcode.consumer(_, Codec.utf8, settings))
           .map(Metered.consumer(_, probe))
     }
 }

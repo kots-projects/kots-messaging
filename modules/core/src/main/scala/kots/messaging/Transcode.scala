@@ -27,16 +27,19 @@ object Transcode {
     /** The receive fails with the parse error. */
     case object Fail extends Undecodable
 
-    /** The delivery is dead-lettered and the receive goes on. */
+    /** Parked where the consumer can; else kept and `Poison` raised. */
     case object DeadLetter extends Undecodable
   }
 
   def consumer[F[_], A](
     underlying: Consumer[F, Array[Byte]],
     codec: Decoder[A],
+    settings: ConsumerSettings,
     policy: Undecodable = Undecodable.DeadLetter,
   )(implicit F: MonadThrow[F]): Consumer[F, A] =
     new Consumer[F, A] {
+      private val parks = policy == Undecodable.DeadLetter && settings.deadLetter.isDefined
+
       def receive: F[Option[Delivery[F, A]]] =
         F.tailRecM(()) { _ =>
           underlying.receive.flatMap {
@@ -54,7 +57,17 @@ object Transcode {
           underlying.receiveBatch(max).flatMap {
             case Nil   => F.pure(Right(Nil))
             case taken =>
-              taken.traverse(readable).map(_.flatten).map(kept => if (kept.isEmpty) Left(()) else Right(kept))
+              val decoded = taken.map(delivery => (delivery, codec.decode(delivery.envelope.message.payload)))
+              decoded.collectFirst { case (_, Left(error)) => error } match {
+                case Some(error) if !parks =>
+                  underlying.releaseAll(decoded.collect { case (delivery, Right(_)) => delivery }) *>
+                    F.raiseError(unread(error, policy))
+                case _ =>
+                  decoded
+                    .traverse { case (delivery, result) => settle(delivery, result) }
+                    .map(_.flatten)
+                    .map(kept => if (kept.isEmpty) Left(()) else Right(kept))
+              }
           }
         }
 
@@ -87,14 +100,17 @@ object Transcode {
         }
 
       private def readable(delivery: Delivery[F, Array[Byte]]): F[Option[Delivery[F, A]]] =
-        codec.decode(delivery.envelope.message.payload) match {
+        settle(delivery, codec.decode(delivery.envelope.message.payload))
+
+      private def settle(
+        delivery: Delivery[F, Array[Byte]],
+        result: Either[CodecError, A],
+      ): F[Option[Delivery[F, A]]] =
+        result match {
           case Right(payload) =>
             F.pure(Some(typed(delivery, delivery.envelope.message.as(payload))))
           case Left(error) =>
-            policy match {
-              case Undecodable.Fail       => F.raiseError(error)
-              case Undecodable.DeadLetter => delivery.deadLetter.as(None)
-            }
+            if (parks) delivery.deadLetter.as(None) else F.raiseError(unread(error, policy))
         }
     }
 
@@ -117,8 +133,11 @@ object Transcode {
         destination: Destination,
         settings: ConsumerSettings,
       ): cats.effect.kernel.Resource[F, Consumer[F, A]] =
-        underlying.consumer(destination, settings).map(Transcode.consumer(_, codec, policy))
+        underlying.consumer(destination, settings).map(Transcode.consumer(_, codec, settings, policy))
     }
+
+  private def unread(error: CodecError, policy: Undecodable): Throwable =
+    if (policy == Undecodable.Fail) error else MqError.Poison(error.description, Some(error))
 
   private def encode[A](message: Message[A], codec: Encoder[A]): Message[Array[Byte]] =
     message.as(codec.encode(message.payload))

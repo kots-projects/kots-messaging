@@ -67,7 +67,10 @@ final class CodecSidesSuite extends CatsEffectSuite with DisciplineSuite {
         (broker.producer(destination), broker.consumer(destination, ConsumerSettings.default)).tupled.use {
           case (producer, consumer) =>
             Transcode.producer(producer, lengths).send(Message.of(3)) *>
-              Transcode.consumer(consumer, sizes).receive.map(_.map(_.envelope.message.payload))
+              Transcode
+                .consumer(consumer, sizes, ConsumerSettings.default)
+                .receive
+                .map(_.map(_.envelope.message.payload))
         }
       })
       .assertEquals(Some(3))
