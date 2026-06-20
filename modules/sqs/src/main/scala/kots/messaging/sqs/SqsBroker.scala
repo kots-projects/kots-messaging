@@ -35,7 +35,7 @@ import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.Base64
-import scala.concurrent.duration.FiniteDuration
+import scala.concurrent.duration._
 import scala.jdk.CollectionConverters._
 import scala.util.Try
 
@@ -226,7 +226,7 @@ private final class SqsBroker[F[_]](
     for {
       url <- Resource.eval(queueUrl(destination))
       _ <- Resource.eval(redrive(url, consumerSettings))
-      inflight <- Resource.eval(F.ref(Set.empty[String]))
+      inflight <- Resource.eval(F.ref(Map.empty[String, FiniteDuration]))
       receiving <- Resource.eval(Mutex[F])
     } yield new Consumer[F, Array[Byte]] {
 
@@ -235,7 +235,8 @@ private final class SqsBroker[F[_]](
       def receiveBatch(max: Int): F[List[Delivery[F, Array[Byte]]]] =
         receiving.lock.surround(
           for {
-          held <- inflight.get
+          now <- F.monotonic
+          held <- inflight.updateAndGet(_.filter { case (_, until) => until > now })
           room = math.max(0, math.min(math.min(max, 10), consumerSettings.prefetch - held.size))
           messages <-
             if (room <= 0) F.pure(List.empty[SqsMessage])
@@ -259,7 +260,8 @@ private final class SqsBroker[F[_]](
                   .asScala
                   .toList
               )
-          _ <- inflight.update(_ ++ messages.map(_.receiptHandle))
+          received <- F.monotonic
+          _ <- inflight.update(_ ++ messages.map(_.receiptHandle -> (received + wholeSeconds(consumerSettings.lease).seconds)))
         } yield messages.map(new QueuedDelivery(_))
         )
 
@@ -282,8 +284,13 @@ private final class SqsBroker[F[_]](
           case delivery: QueuedDelivery @unchecked => Left(delivery.handle)
           case other                               => Right(other)
         }
-        visibilityBatch(handles, wholeSeconds(by)) *> others.traverse_(_.extend(by))
+        visibilityBatch(handles, wholeSeconds(by)) *> leased(handles, by) *> others.traverse_(_.extend(by))
       }
+
+      private def leased(handles: List[String], by: FiniteDuration): F[Unit] =
+        F.monotonic.flatMap(now =>
+          inflight.update(held => handles.foldLeft(held)((acc, h) => if (acc.contains(h)) acc.updated(h, now + wholeSeconds(by).seconds) else acc))
+        )
 
       private def deleteBatch(handles: List[String]): F[Unit] =
         handles.grouped(10).toList.traverse_ { batch =>
@@ -364,7 +371,7 @@ private final class SqsBroker[F[_]](
 
 
         def extend(by: FiniteDuration): F[Unit] =
-          changeVisibility(url, handle, wholeSeconds(by))
+          changeVisibility(url, handle, wholeSeconds(by)) *> leased(List(handle), by)
       }
     }
   private def changeVisibility(url: String, handle: String, seconds: Int): F[Unit] =
