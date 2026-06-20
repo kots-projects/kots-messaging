@@ -1,5 +1,7 @@
 = kots-messaging
 
+image:https://github.com/kots-projects/kots-messaging/actions/workflows/ci.yml/badge.svg?branch=master[build,link=https://github.com/kots-projects/kots-messaging/actions/workflows/ci.yml]
+
 Provider-agnostic message-queue library on Cats and Cats Effect, cross-built
 for Scala 2.13 and 3. One algebra in `core`; every broker is an adapter over
 it. The core depends on Cats and Cats Effect only.
