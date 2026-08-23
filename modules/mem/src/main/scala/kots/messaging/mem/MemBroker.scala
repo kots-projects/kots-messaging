@@ -224,8 +224,10 @@ private final class MemBroker[F[_], A](
     max: Int,
   ): (State[A], List[(Envelope[A], Long)]) = {
     val swept = sweep(current, now, sample)
-    val inflight = swept.leased.values.count(_.holder == holder)
-    val capacity = math.max(0, math.min(max, settings.prefetch - inflight))
+    val ready = swept.ready.getOrElse(destination, Vector.empty).filterNot(_.expiresAt.exists(_ <= now))
+    val pruned = swept.copy(ready = swept.ready.updated(destination, ready))
+    val inflight = pruned.leased.values.count(_.holder == holder)
+    val capacity = math.max(0, math.min(ready.size, math.min(max, settings.prefetch - inflight)))
 
     def loop(
       accumulated: State[A],
@@ -234,9 +236,7 @@ private final class MemBroker[F[_], A](
     ): (State[A], List[(Envelope[A], Long)]) =
       if (left <= 0) (accumulated, taken.reverse)
       else {
-        val queue = accumulated.ready
-          .getOrElse(destination, Vector.empty)
-          .filterNot(_.expiresAt.exists(_ <= now))
+        val queue = accumulated.ready.getOrElse(destination, Vector.empty)
         queue.indexWhere(_.visibleAt <= now) match {
           case -1 => (accumulated, taken.reverse)
           case index =>
@@ -256,7 +256,7 @@ private final class MemBroker[F[_], A](
         }
       }
 
-    loop(swept, capacity, Nil)
+    loop(pruned, capacity, Nil)
   }
 
   private def sweep(current: State[A], now: FiniteDuration, sample: Double): State[A] = {
