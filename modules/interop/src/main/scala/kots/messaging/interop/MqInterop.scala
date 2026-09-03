@@ -60,11 +60,23 @@ object MqInterop {
       def receiveBatch(max: Int): G[List[Delivery[G, A]]] =
         fk(consumer.receiveBatch(max)).map(_.map(deliveryK(_)(fk)))
 
-      def ackAll(deliveries: List[Delivery[G, A]]): G[Unit] =
-        deliveries.traverse_(_.ack)
+      def ackAll(deliveries: List[Delivery[G, A]]): G[Unit] = {
+        val (mapped, others) = split(deliveries)
+        fk(consumer.ackAll(mapped)) *> others.traverse_(_.ack)
+      }
 
-      def extendAll(deliveries: List[Delivery[G, A]], by: FiniteDuration): G[Unit] =
-        deliveries.traverse_(_.extend(by))
+      def extendAll(deliveries: List[Delivery[G, A]], by: FiniteDuration): G[Unit] = {
+        val (mapped, others) = split(deliveries)
+        fk(consumer.extendAll(mapped, by)) *> others.traverse_(_.extend(by))
+      }
+
+      private def split(
+        deliveries: List[Delivery[G, A]],
+      ): (List[Delivery[F, A]], List[Delivery[G, A]]) =
+        deliveries.partitionMap {
+          case delivery: Delivery.Mapped[F, G, A] @unchecked => Left(delivery.underlying)
+          case other                                         => Right(other)
+        }
     }
 
   def deliveryK[F[_], G[_], A](delivery: Delivery[F, A])(fk: F ~> G): Delivery[G, A] =

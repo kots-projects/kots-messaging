@@ -117,3 +117,51 @@ final class MeteredSuite extends CatsEffectSuite {
     signals.sequence_.map(unit => assertEquals(unit, ()))
   }
 }
+
+final class MeteredBatchSuite extends CatsEffectSuite {
+
+  private val destination = Names.destination("metered-batch")
+
+  test("acknowledging ten deliveries through a metered consumer is one call") {
+    for {
+      probe <- MetricsProbe.create
+      broker <- StubBroker.create[IO, String](Capabilities.none)
+      outcome <- (
+        broker.producer(destination),
+        broker.consumer(destination, ConsumerSettings.default),
+      ).tupled.use { case (producer, consumer) =>
+        val metered = Metered.consumer(consumer, probe)
+        for {
+          _ <- (1 to 10).toList.traverse_(n => producer.send(Message.of(n.toString)))
+          batch <- metered.receiveBatch(10)
+          _ <- metered.ackAll(batch)
+          calls <- broker.calls
+          counts <- probe.counts
+        } yield (batch.map(_.envelope.id), calls, counts.acknowledged)
+      }
+    } yield {
+      val (ids, calls, acknowledged) = outcome
+      assertEquals(calls, List(StubBroker.Call.AckAll(ids)))
+      assertEquals(acknowledged, 10)
+    }
+  }
+
+  test("extending ten deliveries through a metered consumer is one call") {
+    for {
+      probe <- MetricsProbe.create
+      broker <- StubBroker.create[IO, String](Capabilities.none)
+      outcome <- (
+        broker.producer(destination),
+        broker.consumer(destination, ConsumerSettings.default),
+      ).tupled.use { case (producer, consumer) =>
+        val metered = Metered.consumer(consumer, probe)
+        for {
+          _ <- (1 to 10).toList.traverse_(n => producer.send(Message.of(n.toString)))
+          batch <- metered.receiveBatch(10)
+          _ <- metered.extendAll(batch, 5.seconds)
+          calls <- broker.calls
+        } yield (batch.map(_.envelope.id), calls)
+      }
+    } yield assertEquals(outcome._2, List(StubBroker.Call.ExtendAll(outcome._1, 5.seconds)))
+  }
+}

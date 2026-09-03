@@ -17,7 +17,7 @@ trait Delivery[F[_], A] {
 object Delivery {
 
   /** A delivery that passes every settlement to another; subclasses change some. */
-  abstract class Delegating[F[_], A, B](underlying: Delivery[F, A]) extends Delivery[F, B] {
+  abstract class Delegating[F[_], A, B](val underlying: Delivery[F, A]) extends Delivery[F, B] {
     def ack: F[Unit] = underlying.ack
     def reject: F[Unit] = underlying.reject
     def release: F[Unit] = underlying.release
@@ -25,14 +25,17 @@ object Delivery {
     def extend(by: FiniteDuration): F[Unit] = underlying.extend(by)
   }
 
+  /** A delivery whose settlements run through a natural transformation. */
+  final class Mapped[F[_], G[_], A](val underlying: Delivery[F, A], fk: F ~> G) extends Delivery[G, A] {
+    val envelope: Envelope[A] = underlying.envelope
+    def ack: G[Unit] = fk(underlying.ack)
+    def reject: G[Unit] = fk(underlying.reject)
+    def release: G[Unit] = fk(underlying.release)
+    def deadLetter: G[Unit] = fk(underlying.deadLetter)
+    def extend(by: FiniteDuration): G[Unit] = fk(underlying.extend(by))
+  }
+
   /** The same delivery with each settlement run through a natural transformation. */
   def mapK[F[_], G[_], A](delivery: Delivery[F, A])(fk: F ~> G): Delivery[G, A] =
-    new Delivery[G, A] {
-      val envelope: Envelope[A] = delivery.envelope
-      def ack: G[Unit] = fk(delivery.ack)
-      def reject: G[Unit] = fk(delivery.reject)
-      def release: G[Unit] = fk(delivery.release)
-      def deadLetter: G[Unit] = fk(delivery.deadLetter)
-      def extend(by: FiniteDuration): G[Unit] = fk(delivery.extend(by))
-    }
+    new Mapped(delivery, fk)
 }

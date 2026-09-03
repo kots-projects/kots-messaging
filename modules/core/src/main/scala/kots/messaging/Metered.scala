@@ -42,10 +42,25 @@ object Metered {
       def receiveBatch(max: Int): F[List[Delivery[F, A]]] =
         measured(underlying.receiveBatch(max))
 
-      def ackAll(deliveries: List[Delivery[F, A]]): F[Unit] = deliveries.traverse_(_.ack)
+      def ackAll(deliveries: List[Delivery[F, A]]): F[Unit] = {
+        val (metered, others) = split(deliveries)
+        underlying.ackAll(metered.map(_.underlying)) *>
+          metered.traverse_(_.acknowledge) *>
+          others.traverse_(_.ack)
+      }
 
-      def extendAll(deliveries: List[Delivery[F, A]], by: FiniteDuration): F[Unit] =
-        deliveries.traverse_(_.extend(by))
+      def extendAll(deliveries: List[Delivery[F, A]], by: FiniteDuration): F[Unit] = {
+        val (metered, others) = split(deliveries)
+        underlying.extendAll(metered.map(_.underlying), by) *> others.traverse_(_.extend(by))
+      }
+
+      private def split(
+        deliveries: List[Delivery[F, A]],
+      ): (List[Settled[F, A]], List[Delivery[F, A]]) =
+        deliveries.partitionMap {
+          case delivery: Settled[F, A] @unchecked => Left(delivery)
+          case other                              => Right(other)
+        }
 
       private def measured(read: F[List[Delivery[F, A]]]): F[List[Delivery[F, A]]] =
         clock.timed(read).flatMap { case (elapsed, deliveries) =>
@@ -53,27 +68,27 @@ object Metered {
             deliveries.traverse_(delivery =>
               metrics.received *> metrics.redelivered.whenA(delivery.envelope.attempt > 1),
             ) *>
-            clock.monotonic.map(at => deliveries.map(settled(_, metrics, at)))
+            clock.monotonic.map(at => deliveries.map(new Settled(_, metrics, at)))
         }
     }
 
-  private def settled[F[_], A](
+  private final class Settled[F[_], A](
     delivery: Delivery[F, A],
     metrics: MqMetrics[F],
     receivedAt: FiniteDuration,
-  )(implicit F: Monad[F], clock: Clock[F]): Delivery[F, A] =
-    new Delivery.Delegating[F, A, A](delivery) {
-      val envelope: Envelope[A] = delivery.envelope
+  )(implicit F: Monad[F], clock: Clock[F])
+      extends Delivery.Delegating[F, A, A](delivery) {
+    val envelope: Envelope[A] = delivery.envelope
 
-      override def ack: F[Unit] =
-        delivery.ack *>
-          clock.monotonic.flatMap(now => metrics.timeToAck(now - receivedAt)) *>
-          metrics.acknowledged
+    def acknowledge: F[Unit] =
+      clock.monotonic.flatMap(now => metrics.timeToAck(now - receivedAt)) *> metrics.acknowledged
 
-      override def reject: F[Unit] = delivery.reject *> metrics.rejected
+    override def ack: F[Unit] = delivery.ack *> acknowledge
 
-      override def release: F[Unit] = delivery.release *> metrics.released
+    override def reject: F[Unit] = delivery.reject *> metrics.rejected
 
-      override def deadLetter: F[Unit] = delivery.deadLetter *> metrics.deadLettered
-    }
+    override def release: F[Unit] = delivery.release *> metrics.released
+
+    override def deadLetter: F[Unit] = delivery.deadLetter *> metrics.deadLettered
+  }
 }
