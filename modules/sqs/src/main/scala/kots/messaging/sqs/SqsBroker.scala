@@ -192,14 +192,18 @@ private final class SqsBroker[F[_]](
         } yield messages.map(new QueuedDelivery(_))
 
       def ackAll(deliveries: List[Delivery[F, Array[Byte]]]): F[Unit] = {
-        val handles = deliveries.collect { case delivery: QueuedDelivery => delivery.handle }
-        val others = deliveries.filterNot(_.isInstanceOf[QueuedDelivery])
+        val (handles, others) = deliveries.partitionMap {
+          case delivery: QueuedDelivery @unchecked => Left(delivery.handle)
+          case other                               => Right(other)
+        }
         deleteBatch(handles) *> others.traverse_(_.ack)
       }
 
       def extendAll(deliveries: List[Delivery[F, Array[Byte]]], by: FiniteDuration): F[Unit] = {
-        val handles = deliveries.collect { case delivery: QueuedDelivery => delivery.handle }
-        val others = deliveries.filterNot(_.isInstanceOf[QueuedDelivery])
+        val (handles, others) = deliveries.partitionMap {
+          case delivery: QueuedDelivery @unchecked => Left(delivery.handle)
+          case other                               => Right(other)
+        }
         visibilityBatch(handles, by.toSeconds.toInt) *> others.traverse_(_.extend(by))
       }
 

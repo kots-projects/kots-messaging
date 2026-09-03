@@ -1,11 +1,9 @@
 package kots.messaging.amqp
 
 import cats.effect.IO
-import cats.syntax.all._
 import com.rabbitmq.client.ConnectionFactory
 import kots.messaging._
 
-import scala.concurrent.duration._
 import scala.jdk.CollectionConverters._
 
 final class AmqpEventsSuite extends AmqpSuite {
