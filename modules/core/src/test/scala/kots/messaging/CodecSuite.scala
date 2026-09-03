@@ -1,7 +1,6 @@
 package kots.messaging
 
 import cats.Invariant
-import cats.syntax.all._
 import munit.FunSuite
 
 final class CodecSuite extends FunSuite {
