@@ -19,7 +19,7 @@ final class PrometheusE2eSuite extends CatsEffectSuite {
 
   private val exporterPort = 19096
 
-  private val destination = Destination("scraped")
+  private val destination = Names.destination("scraped")
 
   private val prometheusUrl =
     sys.env.getOrElse("PROMETHEUS_URL", "http://127.0.0.1:9091")

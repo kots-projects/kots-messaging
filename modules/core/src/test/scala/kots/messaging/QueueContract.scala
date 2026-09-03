@@ -24,7 +24,7 @@ abstract class QueueContract extends CatsEffectSuite {
 
   private def fresh: Destination = {
     val destination =
-      Destination(s"${getClass.getSimpleName}-$nonce-${counter.incrementAndGet()}")
+      Names.destination(s"${getClass.getSimpleName}-$nonce-${counter.incrementAndGet()}")
     created.add(destination)
     destination
   }
@@ -83,7 +83,7 @@ abstract class QueueContract extends CatsEffectSuite {
   }
 
   test("a message keeps the properties brokers carry themselves") {
-    val replyTo = Destination("replies")
+    val replyTo = Names.destination("replies")
     val properties = MessageProperties.default
       .withContentType("application/json")
       .withCorrelationId("correlation-1")

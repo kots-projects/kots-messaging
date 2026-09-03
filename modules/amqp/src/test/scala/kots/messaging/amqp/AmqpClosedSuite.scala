@@ -33,7 +33,7 @@ final class AmqpClosedSuite extends AmqpSuite {
   test("releasing a producer whose channel the broker closed does not fail") {
     val destination = queue("broker-closed")
     AmqpTestSupport.broker().use { broker =>
-      broker.admin.declare(Destination(s"${destination.name}.delay")) *>
+      broker.admin.declare(Names.destination(s"${destination.name}.delay")) *>
         broker
           .producer(destination)
           .use(_.sendAfter(Message.of("body"), 1.second).attempt)

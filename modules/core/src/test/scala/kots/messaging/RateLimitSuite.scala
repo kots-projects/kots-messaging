@@ -9,7 +9,7 @@ import scala.concurrent.duration._
 
 final class RateLimitSuite extends CatsEffectSuite {
 
-  private val destination = Destination("paced")
+  private val destination = Names.destination("paced")
 
   private def endpoints[A](
     f: (Producer[IO, String], Consumer[IO, String]) => IO[A],

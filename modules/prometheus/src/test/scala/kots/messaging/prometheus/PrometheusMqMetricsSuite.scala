@@ -12,7 +12,7 @@ import scala.jdk.CollectionConverters._
 
 final class PrometheusMqMetricsSuite extends CatsEffectSuite {
 
-  private val destination = Destination("metered")
+  private val destination = Names.destination("metered")
 
   private def counterValue(registry: PrometheusRegistry, name: String): Double =
     registry
@@ -96,9 +96,9 @@ final class PrometheusMqMetricsSuite extends CatsEffectSuite {
     val registry = new PrometheusRegistry()
     for {
       metricsFor <- PrometheusMqMetrics.register[IO](registry)
-      _ <- metricsFor(Destination("left")).published
-      _ <- metricsFor(Destination("right")).published
-      _ <- metricsFor(Destination("right")).published
+      _ <- metricsFor(Names.destination("left")).published
+      _ <- metricsFor(Names.destination("right")).published
+      _ <- metricsFor(Names.destination("right")).published
     } yield {
       val labels = registry
         .scrape()

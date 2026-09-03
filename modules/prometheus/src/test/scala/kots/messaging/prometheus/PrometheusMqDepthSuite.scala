@@ -12,7 +12,7 @@ import scala.jdk.CollectionConverters._
 
 final class PrometheusMqDepthSuite extends CatsEffectSuite {
 
-  private val destination = Destination("depth")
+  private val destination = Names.destination("depth")
 
   private def gaugeValue(registry: PrometheusRegistry, name: String): Option[Double] =
     registry

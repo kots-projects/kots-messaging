@@ -21,7 +21,7 @@ object KafkaTestSupport {
       .bytes[IO](settings(prefix), Entropy.system[IO])
       .map(Transcode.broker(_, Codec.utf8))
 
-  def topic(name: String): Destination = Destination(s"$name-$nonce")
+  def topic(name: String): Destination = Names.destination(s"$name-$nonce")
 
   val settingsWithoutBackoff: ConsumerSettings =
     ConsumerSettings.default.withBackoff(Backoff.none)

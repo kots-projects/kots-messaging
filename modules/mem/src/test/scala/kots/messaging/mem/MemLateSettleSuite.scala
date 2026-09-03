@@ -10,7 +10,7 @@ import scala.concurrent.duration._
 
 final class MemLateSettleSuite extends CatsEffectSuite {
 
-  private val destination = Destination("late")
+  private val destination = Names.destination("late")
 
   private val settings =
     ConsumerSettings.default.withLease(5.seconds).withBackoff(Backoff.none).withMaxAttempts(9)

@@ -8,7 +8,7 @@ import scala.concurrent.duration._
 
 final class MeteredSuite extends CatsEffectSuite {
 
-  private val destination = Destination("metered")
+  private val destination = Names.destination("metered")
 
   private def probed(
     f: (Producer[IO, String], Consumer[IO, String], MetricsProbe) => IO[Unit],

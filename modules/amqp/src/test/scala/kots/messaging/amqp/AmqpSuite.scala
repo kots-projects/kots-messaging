@@ -16,7 +16,7 @@ abstract class AmqpSuite extends CatsEffectSuite {
   protected def queue(name: String): Destination = {
     val destination = AmqpTestSupport.queue(name)
     created.add(destination)
-    created.add(Destination(s"${destination.name}.delay"))
+    created.add(Names.destination(s"${destination.name}.delay"))
     destination
   }
 

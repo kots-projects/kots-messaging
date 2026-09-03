@@ -13,7 +13,7 @@ object Bench {
 
   final case class Timing(label: String, elapsed: FiniteDuration)
 
-  private val destination = Destination("bench")
+  private val destination = Destination.parse("bench").fold(error => throw error, identity)
 
   def run[F[_]](messages: Int)(implicit F: Temporal[F]): F[List[Timing]] =
     for {

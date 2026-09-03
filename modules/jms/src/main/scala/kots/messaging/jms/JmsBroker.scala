@@ -243,9 +243,8 @@ private final class JmsBroker[F[_]](
     val carried = MessageProperties(
       contentType = properties.get(contentTypeProperty),
       correlationId = Option(message.getJMSCorrelationID),
-      replyTo = Option(message.getJMSReplyTo).collect { case queue: jakarta.jms.Queue =>
-        Destination(queue.getQueueName)
-      },
+      replyTo = Option(message.getJMSReplyTo).collect { case queue: jakarta.jms.Queue => queue.getQueueName }
+        .flatMap(Destination.parse(_).toOption),
       priority = Some(message.getJMSPriority),
       persistent = message.getJMSDeliveryMode == DeliveryMode.PERSISTENT,
       expiry = None,

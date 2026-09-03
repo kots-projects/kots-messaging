@@ -10,7 +10,7 @@ import scala.concurrent.duration._
 
 final class MemHandlingSuite extends CatsEffectSuite {
 
-  private val destination = Destination("handled")
+  private val destination = Names.destination("handled")
 
   private val settings =
     ConsumerSettings.default.withLease(4.seconds).withBackoff(Backoff.none)
@@ -68,7 +68,7 @@ final class MemHandlingSuite extends CatsEffectSuite {
   }
 
   test("a time limit can park the message instead of retrying it") {
-    val parked = Destination("handled-dead")
+    val parked = Names.destination("handled-dead")
     val handling = Handling.default.withTimeout(2.seconds, Settlement.DeadLetter)
     TestControl.executeEmbed(
       MemBroker.create[IO, String](Entropy.const[IO](1.0)).flatMap { broker =>

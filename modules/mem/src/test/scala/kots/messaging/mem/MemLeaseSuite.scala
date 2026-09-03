@@ -16,7 +16,7 @@ final class MemLeaseSuite extends CatsEffectSuite {
       .withMaxAttempts(5)
       .withBackoff(Backoff.none)
 
-  private val destination = Destination("leases")
+  private val destination = Names.destination("leases")
 
   private def run[A](settings: ConsumerSettings)(
     f: (Producer[IO, String], Consumer[IO, String]) => IO[A],
