@@ -306,6 +306,15 @@ abstract class QueueContract extends CatsEffectSuite {
     }
   }
 
+  test("settling an empty batch does nothing") {
+    withEndpoints { (_, consumer) =>
+      for {
+        _ <- consumer.ackAll(Nil)
+        _ <- consumer.extendAll(Nil, 1.second)
+      } yield ()
+    }
+  }
+
   test("a batch lease extension postpones every delivery in it") {
     whenDeclared(Capability.LeaseExtension) { b =>
       val destination = fresh

@@ -278,7 +278,8 @@ private final class KafkaBroker[F[_]](
       }
 
       def extendAll(deliveries: List[Delivery[F, Array[Byte]]], by: FiniteDuration): F[Unit] =
-        F.raiseError(CapabilityUnsupported(Capability.LeaseExtension))
+        if (deliveries.isEmpty) F.unit
+        else F.raiseError(CapabilityUnsupported(Capability.LeaseExtension))
 
       private def fetch(room: Int): F[List[ConsumerRecord[Array[Byte], Array[Byte]]]] =
         for {

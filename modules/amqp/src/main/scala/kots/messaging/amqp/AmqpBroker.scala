@@ -310,7 +310,8 @@ private final class AmqpBroker[F[_]](
         deliveries.traverse_(_.ack)
 
       def extendAll(deliveries: List[Delivery[F, Array[Byte]]], by: FiniteDuration): F[Unit] =
-        F.raiseError(CapabilityUnsupported(Capability.LeaseExtension))
+        if (deliveries.isEmpty) F.unit
+        else F.raiseError(CapabilityUnsupported(Capability.LeaseExtension))
 
       private def fetch(room: Int, taken: List[Pushed]): F[List[Pushed]] =
         if (taken.size >= room) F.pure(taken)
