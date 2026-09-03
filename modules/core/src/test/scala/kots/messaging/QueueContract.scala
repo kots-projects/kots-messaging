@@ -367,6 +367,25 @@ abstract class QueueContract extends CatsEffectSuite {
     }
   }
 
+  test("settling a delivery twice raises and leaves the consumer working") {
+    withEndpoints { (producer, consumer) =>
+      for {
+        _ <- producer.send(Message.of("one"))
+        _ <- producer.send(Message.of("two"))
+        first <- CapabilityChecks.receiveWithin(consumer, 10.seconds)
+        _ <- first.traverse_(_.ack)
+        again <- first.traverse(_.ack.attempt)
+        other <- first.traverse(_.reject.attempt)
+        next <- CapabilityChecks.receiveWithin(consumer, 10.seconds)
+        _ <- next.traverse_(_.ack)
+      } yield {
+        assert(again.exists(_.isLeft), s"a second acknowledgement was accepted: $again")
+        assert(other.exists(_.isLeft), s"a rejection after an acknowledgement was accepted: $other")
+        assertEquals(next.map(_.envelope.message.payload), Some("two"))
+      }
+    }
+  }
+
   test("a delivery that came back says so") {
     withEndpoints { (producer, consumer) =>
       for {
