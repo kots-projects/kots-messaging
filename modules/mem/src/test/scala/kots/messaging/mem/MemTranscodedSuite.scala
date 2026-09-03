@@ -61,3 +61,38 @@ final class MemTranscodeRedeliveredSuite extends CatsEffectSuite {
     } yield assertEquals(flags, (Some(false), Some(true)))
   }
 }
+
+final class MemStackedSuite extends QueueContract {
+
+  def broker: Resource[IO, Broker[IO, String]] =
+    Resource.eval(
+      for {
+        raw <- MemBroker.create[IO, Array[Byte]](Entropy.const[IO](1.0))
+        probe <- MetricsProbe.create
+      } yield stacked(Transcode.broker(raw, Codec.utf8), raw, probe),
+    )
+
+  private def stacked(
+    typed: Broker[IO, String],
+    raw: Broker[IO, Array[Byte]],
+    probe: MetricsProbe,
+  ): Broker[IO, String] =
+    new Broker[IO, String] {
+      val capabilities: Capabilities = raw.capabilities
+      val admin: Admin[IO] = raw.admin
+      val events: BrokerEvents[IO] = raw.events
+
+      def producer(destination: Destination): Resource[IO, Producer[IO, String]] =
+        typed.producer(destination).map(Metered.producer(_, probe))
+
+      def consumer(
+        destination: Destination,
+        settings: ConsumerSettings,
+      ): Resource[IO, Consumer[IO, String]] =
+        raw
+          .consumer(destination, settings)
+          .evalMap(RateLimit.tokenBucket(_, 1000.0, 100))
+          .map(Transcode.consumer(_, Codec.utf8))
+          .map(Metered.consumer(_, probe))
+    }
+}
