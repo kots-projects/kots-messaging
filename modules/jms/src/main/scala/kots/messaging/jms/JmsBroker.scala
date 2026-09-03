@@ -12,6 +12,7 @@ import jakarta.jms.{
   MessageListener,
   MessageProducer,
   Session,
+  TextMessage,
 }
 import kots.messaging._
 
@@ -21,6 +22,17 @@ import scala.concurrent.duration.FiniteDuration
 
 /** Jakarta Messaging adapter; one session per producer and per consumer. */
 object JmsBroker {
+
+  private[jms] def payloadOf(message: JmsMessage): Array[Byte] =
+    message match {
+      case bytes: BytesMessage =>
+        val body = new Array[Byte](bytes.getBodyLength.toInt)
+        bytes.readBytes(body)
+        body
+      case text: TextMessage => Option(text.getText).getOrElse("").getBytes(UTF_8)
+      case other =>
+        throw new IllegalArgumentException(s"unsupported JMS body: ${other.getClass.getSimpleName}")
+    }
 
   private[jms] val attemptProperty = "x_mq_attempt"
   private[jms] val keyProperty = "x_mq_key"
@@ -239,13 +251,7 @@ private final class JmsBroker[F[_]](
       .map(name => name -> message.getStringProperty(name))
       .filter { case (_, value) => value != null }
       .toMap
-    val payload = message match {
-      case bytes: BytesMessage =>
-        val body = new Array[Byte](bytes.getBodyLength.toInt)
-        bytes.readBytes(body)
-        body
-      case _ => Array.emptyByteArray
-    }
+    val payload = payloadOf(message)
     val attempt = properties.get(attemptProperty).flatMap(_.toIntOption).getOrElse(1)
     val headers = properties.toList.flatMap { case (property, value) =>
       headerOf(property).map(_ -> value)
