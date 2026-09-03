@@ -38,11 +38,16 @@ abstract class QueueContract extends CatsEffectSuite {
           .takeWhile(_.isDefined)
           .flatten
           .toList
-        destinations.traverse_(destination => b.admin.delete(destination).attempt.void)
+        destinations.traverse_(destination => b.admin.delete(destination))
       }
     }
-    removal.attempt.unsafeRunTimed(30.seconds)
+    val outcome = removal.attempt.unsafeRunTimed(30.seconds)
     super.afterAll()
+    outcome match {
+      case Some(Right(_))    => ()
+      case Some(Left(error)) => throw new AssertionError("cleanup failed: " + error.getMessage, error)
+      case None              => throw new AssertionError("cleanup timed out")
+    }
   }
 
   private def withEndpoints[A](
