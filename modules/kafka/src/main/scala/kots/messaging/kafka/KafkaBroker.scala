@@ -44,10 +44,11 @@ object KafkaBroker {
       )
       .map(new KafkaBroker[F](_, settings, entropy))
 
-  private def producerProperties(settings: KafkaSettings): Properties = {
+  private[kafka] def producerProperties(settings: KafkaSettings): Properties = {
     val properties = new Properties()
     properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, settings.bootstrapServers)
     properties.put(ProducerConfig.ACKS_CONFIG, "all")
+    properties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
     settings.clientId.foreach(properties.put(ProducerConfig.CLIENT_ID_CONFIG, _))
     properties.put(
       ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG,
