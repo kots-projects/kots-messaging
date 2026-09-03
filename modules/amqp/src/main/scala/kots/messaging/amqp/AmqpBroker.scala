@@ -13,6 +13,7 @@ import com.rabbitmq.client.{
   ConnectionFactory,
   DefaultConsumer,
   ReturnListener,
+  ShutdownSignalException,
 }
 import kots.messaging._
 
@@ -68,6 +69,16 @@ object AmqpBroker {
       }
     attempt(settings.uris, None)
   }
+
+  private[amqp] def preconditionFailed(error: Throwable): Boolean =
+    error match {
+      case signal: ShutdownSignalException =>
+        signal.getReason match {
+          case close: AMQP.Channel.Close => close.getReplyCode == 406
+          case _                         => false
+        }
+      case other => Option(other.getCause).exists(preconditionFailed)
+    }
 
   private[amqp] def queueArguments(deadLetter: Option[Destination]): Map[String, AnyRef] =
     deadLetter.fold(Map.empty[String, AnyRef])(parked =>
@@ -234,6 +245,22 @@ private final class AmqpBroker[F[_]](
   ): Resource[F, Consumer[F, Array[Byte]]] =
     openConsumer(destination, consumerSettings).map(SettleOnce.consumer(_))
 
+  /** Declares the queue as the consumer wants it; false when it already exists otherwise. */
+  private def declareConsumed(destination: Destination, consumerSettings: ConsumerSettings): F[Boolean] =
+    channelResource
+      .use(probe =>
+        F.blocking(
+          probe.queueDeclare(
+            destination.name,
+            true,
+            false,
+            false,
+            queueArguments(consumerSettings.deadLetter).asJava,
+          )
+        ).as(true)
+      )
+      .recover { case error if preconditionFailed(error) => false }
+
   private def openConsumer(
     destination: Destination,
     consumerSettings: ConsumerSettings,
@@ -255,17 +282,7 @@ private final class AmqpBroker[F[_]](
           ).void
         )
       )
-      _ <- Resource.eval(
-        F.blocking(
-          channel.queueDeclare(
-            destination.name,
-            true,
-            false,
-            false,
-            queueArguments(consumerSettings.deadLetter).asJava,
-          )
-        ).void
-      )
+      routed <- Resource.eval(declareConsumed(destination, consumerSettings))
       inflight <- Resource.eval(F.ref(Set.empty[Long]))
       receiving <- Resource.eval(Mutex[F])
       arrivals <- Resource.eval(Queue.bounded[F, Pushed](consumerSettings.prefetch max 1))
@@ -359,11 +376,20 @@ private final class AmqpBroker[F[_]](
               F.blocking(channel.basicAck(tag, false)) *> inflight.update(_ - tag)
             )
 
-          val reject: F[Unit] =
-            if (envelope.attempt >= consumerSettings.maxAttempts)
+          private val park: F[Unit] =
+            if (routed || consumerSettings.deadLetter.isEmpty)
               guard.lock.surround(
                 F.blocking(channel.basicReject(tag, false)) *> inflight.update(_ - tag)
               )
+            else
+              consumerSettings.deadLetter.traverse_(parked =>
+                publish(publisher, parked.name, envelope.message, envelope.attempt, None)
+              ) *> guard.lock.surround(
+                F.blocking(channel.basicAck(tag, false)) *> inflight.update(_ - tag)
+              )
+
+          val reject: F[Unit] =
+            if (envelope.attempt >= consumerSettings.maxAttempts) park
             else
               for {
                 sample <- entropy.nextDouble
@@ -379,10 +405,7 @@ private final class AmqpBroker[F[_]](
               F.blocking(channel.basicNack(tag, false, true)) *> inflight.update(_ - tag)
             )
 
-          val deadLetter: F[Unit] =
-            guard.lock.surround(
-              F.blocking(channel.basicReject(tag, false)) *> inflight.update(_ - tag)
-            )
+          val deadLetter: F[Unit] = park
 
           def extend(by: FiniteDuration): F[Unit] =
             F.raiseError(CapabilityUnsupported(Capability.LeaseExtension))

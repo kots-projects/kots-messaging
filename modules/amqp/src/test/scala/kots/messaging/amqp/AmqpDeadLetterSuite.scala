@@ -54,3 +54,30 @@ final class AmqpDeadLetterSuite extends AmqpSuite {
     }
   }
 }
+
+final class AmqpDeclaredDeadLetterSuite extends AmqpSuite {
+
+  test("a destination declared through the admin port can be consumed with a dead-letter") {
+    val source = queue("declared")
+    val parked = queue("declared-dead")
+    val spent = AmqpTestSupport.settingsWithoutBackoff.withMaxAttempts(1).withDeadLetter(parked)
+    AmqpTestSupport.broker().use { broker =>
+      for {
+        _ <- broker.admin.declare(source)
+        outcome <- (
+          broker.consumer(source, spent),
+          broker.consumer(parked, AmqpTestSupport.settingsWithoutBackoff),
+          broker.producer(source),
+        ).tupled.use { case (consumer, dead, producer) =>
+          for {
+            _ <- producer.send(Message.of("poison"))
+            first <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
+            _ <- first.traverse_(_.reject)
+            parkedMessage <- CapabilityChecks.receiveWithin(dead, 30.seconds)
+            _ <- parkedMessage.traverse_(_.ack)
+          } yield parkedMessage.map(_.envelope.message.payload)
+        }
+      } yield assertEquals(outcome, Some("poison"))
+    }
+  }
+}
