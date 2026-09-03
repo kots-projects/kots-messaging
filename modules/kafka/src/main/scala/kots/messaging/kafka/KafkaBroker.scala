@@ -99,6 +99,35 @@ object KafkaBroker {
   private[kafka] object Offsets {
     val empty: Offsets = Offsets(Set.empty, None)
   }
+
+  private[kafka] def envelopeOf(record: ConsumerRecord[Array[Byte], Array[Byte]]): Envelope[Array[Byte]] = {
+    val headers = record
+      .headers()
+      .asScala
+      .collect { case header if header.value != null => header.key -> new String(header.value, UTF_8) }
+      .toMap
+    val attempt = headers.get(attemptHeader).flatMap(_.toIntOption).getOrElse(1)
+    val carried = MessageProperties(
+      contentType = headers.get(contentTypeHeader),
+      correlationId = headers.get(correlationHeader),
+      replyTo = headers.get(replyToHeader).flatMap(Destination.parse(_).toOption),
+      priority = headers.get(priorityHeader).flatMap(_.toIntOption),
+      persistent = true,
+      expiry = None,
+    )
+    Envelope(
+      MessageId(s"${record.topic}-${record.partition}-${record.offset}"),
+      Message(
+        record.value,
+        headers -- reserved,
+        Option(record.key).map(key => MessageKey(new String(key, UTF_8))),
+        carried,
+      ),
+      attempt,
+      attempt > 1,
+    )
+  }
+
 }
 
 private final class KafkaBroker[F[_]](
@@ -359,34 +388,6 @@ private final class KafkaBroker[F[_]](
     }
   private def partitionOf(record: ConsumerRecord[Array[Byte], Array[Byte]]): TopicPartition =
     new TopicPartition(record.topic, record.partition)
-
-  private def envelopeOf(record: ConsumerRecord[Array[Byte], Array[Byte]]): Envelope[Array[Byte]] = {
-    val headers = record
-      .headers()
-      .asScala
-      .map(header => header.key -> new String(header.value, UTF_8))
-      .toMap
-    val attempt = headers.get(attemptHeader).flatMap(_.toIntOption).getOrElse(1)
-    val carried = MessageProperties(
-      contentType = headers.get(contentTypeHeader),
-      correlationId = headers.get(correlationHeader),
-      replyTo = headers.get(replyToHeader).flatMap(Destination.parse(_).toOption),
-      priority = headers.get(priorityHeader).flatMap(_.toIntOption),
-      persistent = true,
-      expiry = None,
-    )
-    Envelope(
-      MessageId(s"${record.topic}-${record.partition}-${record.offset}"),
-      Message(
-        record.value,
-        headers -- reserved,
-        Option(record.key).map(key => MessageKey(new String(key, UTF_8))),
-        carried,
-      ),
-      attempt,
-      attempt > 1,
-    )
-  }
 
   private def publish(
     destination: Destination,
