@@ -242,6 +242,15 @@ abstract class QueueContract extends CatsEffectSuite {
     }
   }
 
+  test("concurrent receives never hold more than the prefetch") {
+    withSettings(settings.withPrefetch(2)) { (producer, consumer) =>
+      for {
+        _ <- List.tabulate(8)(n => n.toString).traverse_(body => producer.send(Message.of(body)))
+        batches <- List.fill(6)(consumer.receiveBatch(8)).parSequence
+      } yield assert(batches.flatten.size <= 2, s"held ${batches.flatten.size} with a prefetch of 2")
+    }
+  }
+
   test("a delay is honoured where it is declared and refused where it is not") {
     broker.use { b =>
       val destination = fresh

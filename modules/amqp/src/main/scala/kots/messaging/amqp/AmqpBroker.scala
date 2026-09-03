@@ -261,6 +261,7 @@ private final class AmqpBroker[F[_]](
         ).void
       )
       inflight <- Resource.eval(F.ref(Set.empty[Long]))
+      receiving <- Resource.eval(Mutex[F])
       arrivals <- Resource.eval(Queue.bounded[F, Pushed](consumerSettings.prefetch max 1))
       dispatcher <- Dispatcher.sequential[F](await = false)
       _ <- Resource.make(
@@ -299,12 +300,14 @@ private final class AmqpBroker[F[_]](
       def receive: F[Option[Delivery[F, Array[Byte]]]] = receiveBatch(1).map(_.headOption)
 
       def receiveBatch(max: Int): F[List[Delivery[F, Array[Byte]]]] =
-        for {
+        receiving.lock.surround(
+          for {
           held <- inflight.get
           room = math.max(0, math.min(max, consumerSettings.prefetch - held.size))
           taken <- fetch(room, Nil)
           _ <- inflight.update(_ ++ taken.map(_.tag))
         } yield taken.map(delivered)
+        )
 
       def ackAll(deliveries: List[Delivery[F, Array[Byte]]]): F[Unit] =
         deliveries.traverse_(_.ack)

@@ -1,6 +1,7 @@
 package kots.messaging.sqs
 
 import cats.effect.kernel.{Async, Resource}
+import cats.effect.std.Mutex
 import cats.syntax.all._
 import kots.messaging._
 import software.amazon.awssdk.auth.credentials.{AwsBasicCredentials, StaticCredentialsProvider}
@@ -158,12 +159,14 @@ private final class SqsBroker[F[_]](
       url <- Resource.eval(queueUrl(destination))
       _ <- Resource.eval(redrive(url, consumerSettings))
       inflight <- Resource.eval(F.ref(Set.empty[String]))
+      receiving <- Resource.eval(Mutex[F])
     } yield new Consumer[F, Array[Byte]] {
 
       def receive: F[Option[Delivery[F, Array[Byte]]]] = receiveBatch(1).map(_.headOption)
 
       def receiveBatch(max: Int): F[List[Delivery[F, Array[Byte]]]] =
-        for {
+        receiving.lock.surround(
+          for {
           held <- inflight.get
           room = math.max(0, math.min(math.min(max, 10), consumerSettings.prefetch - held.size))
           messages <-
@@ -190,6 +193,7 @@ private final class SqsBroker[F[_]](
               )
           _ <- inflight.update(_ ++ messages.map(_.receiptHandle))
         } yield messages.map(new QueuedDelivery(_))
+        )
 
       def ackAll(deliveries: List[Delivery[F, Array[Byte]]]): F[Unit] = {
         val (handles, others) = deliveries.partitionMap {
