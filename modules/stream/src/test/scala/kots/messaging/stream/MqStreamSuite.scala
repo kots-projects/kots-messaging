@@ -25,6 +25,24 @@ final class MqStreamSuite extends CatsEffectSuite {
       }
     }
 
+  test("a canceled handler releases rather than rejects") {
+    endpoints { (producer, consumer) =>
+      for {
+        _ <- producer.send(Message.of("body"))
+        fiber <- MqStream
+          .process(consumer, 1, 1, 10.millis)(_ => IO.canceled)
+          .compile
+          .drain
+          .start
+        outcome <- fiber.join
+        next <- consumer.receive
+      } yield {
+        assert(outcome.isCanceled, outcome.toString)
+        assertEquals(next.map(_.envelope.attempt), Some(1))
+      }
+    }
+  }
+
   test("a stream carries the deliveries the producer published") {
     val bodies = List("one", "two", "three")
     endpoints { (producer, consumer) =>

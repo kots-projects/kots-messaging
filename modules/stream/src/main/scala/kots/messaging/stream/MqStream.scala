@@ -39,6 +39,7 @@ object MqStream {
     deliveries(consumer, chunkSize, idle).parEvalMap(concurrency) { delivery =>
       F.guaranteeCase(handle(delivery.envelope)) {
         case Outcome.Succeeded(_) => delivery.ack
+        case Outcome.Canceled()   => delivery.release
         case _                    => delivery.reject
       }.as(delivery.envelope)
     }
