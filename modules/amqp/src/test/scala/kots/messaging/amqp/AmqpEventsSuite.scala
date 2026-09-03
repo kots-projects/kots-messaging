@@ -37,7 +37,10 @@ final class AmqpEventsSuite extends AmqpSuite {
         }
       }
     } yield assert(
-      outcome.left.exists(_.isInstanceOf[AmqpPublishFailed]),
+      outcome.left.exists {
+        case refused: MqError.Refused => refused.cause.exists(_.isInstanceOf[AmqpPublishFailed])
+        case _                        => false
+      },
       s"the broker's refusal was not reported: $outcome",
     )
   }

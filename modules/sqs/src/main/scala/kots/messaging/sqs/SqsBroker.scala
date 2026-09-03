@@ -85,6 +85,24 @@ object SqsBroker {
     if (base64) Try(Base64.getDecoder.decode(text)).getOrElse(text.getBytes(java.nio.charset.StandardCharsets.UTF_8))
     else text.getBytes(java.nio.charset.StandardCharsets.UTF_8)
 
+  private[sqs] val classification: PartialFunction[Throwable, MqError] = {
+    case error: software.amazon.awssdk.services.sqs.model.QueueDoesNotExistException =>
+      MqError.Refused(error.getMessage, Some(error))
+    case error: software.amazon.awssdk.services.sqs.model.SqsException
+        if Option(error.awsErrorDetails).exists(details => recoverableCodes(details.errorCode)) =>
+      MqError.Transient(error.getMessage, Some(error))
+    case error: software.amazon.awssdk.services.sqs.model.SqsException if error.statusCode >= 500 =>
+      MqError.Transient(error.getMessage, Some(error))
+    case error: software.amazon.awssdk.services.sqs.model.SqsException =>
+      MqError.Refused(error.getMessage, Some(error))
+    case error: software.amazon.awssdk.core.exception.SdkClientException =>
+      MqError.Transient(error.getMessage, Some(error))
+    case error: IllegalStateException => MqError.Closed(error.getMessage, Some(error))
+  }
+
+  private[sqs] val told: Throwable => Throwable =
+    Classified.classify(classification.orElse(Classified.core))
+
   private[sqs] val recoverableCodes: Set[String] =
     Set("ServiceUnavailable", "ThrottlingException", "RequestThrottled", "InternalError")
 
@@ -96,7 +114,8 @@ object SqsBroker {
   /** Over a client the caller built and owns. */
   def fromClient[F[_]](client: SqsClient, settings: SqsSettings, entropy: Entropy[F])(implicit
     F: Async[F]
-  ): Broker[F, Array[Byte]] = new SqsBroker[F](client, settings, entropy)
+  ): Broker[F, Array[Byte]] =
+    Classified.broker[F, Array[Byte]](new SqsBroker[F](client, settings, entropy))(told)
 
   private def client[F[_]](settings: SqsSettings)(implicit F: Async[F]): Resource[F, SqsClient] =
     Resource

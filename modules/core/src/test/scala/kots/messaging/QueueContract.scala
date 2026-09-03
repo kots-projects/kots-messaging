@@ -271,6 +271,9 @@ abstract class QueueContract extends CatsEffectSuite {
     }
   }
 
+  private def unsupported(error: Throwable): Boolean =
+    error.isInstanceOf[CapabilityUnsupported] || error.isInstanceOf[MqError.Unsupported]
+
   test("a delay is honoured where it is declared and refused where it is not") {
     broker.use { b =>
       val destination = fresh
@@ -280,7 +283,7 @@ abstract class QueueContract extends CatsEffectSuite {
           producer
             .sendAfter(Message.of("body"), 1.second)
             .attempt
-            .map(result => assert(result.left.exists(_.isInstanceOf[CapabilityUnsupported])))
+            .map(result => assert(result.left.exists(unsupported)))
       }
     }
   }

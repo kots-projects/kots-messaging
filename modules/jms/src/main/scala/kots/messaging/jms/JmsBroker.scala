@@ -23,6 +23,16 @@ import scala.concurrent.duration.FiniteDuration
 /** Jakarta Messaging adapter; one session per producer and per consumer. */
 object JmsBroker {
 
+  private[jms] val classification: PartialFunction[Throwable, MqError] = {
+    case error: JmsConsumerClosed => MqError.Closed(error.getMessage, Some(error))
+    case error: jakarta.jms.JMSSecurityException => MqError.Refused(error.getMessage, Some(error))
+    case error: jakarta.jms.IllegalStateException => MqError.Closed(error.getMessage, Some(error))
+    case error: jakarta.jms.JMSException => MqError.Transient(error.getMessage, Some(error))
+  }
+
+  private[jms] val told: Throwable => Throwable =
+    Classified.classify(classification.orElse(Classified.core))
+
   private[jms] def payloadOf(message: JmsMessage): Array[Byte] =
     message match {
       case bytes: BytesMessage =>
@@ -68,7 +78,7 @@ object JmsBroker {
         connection.start()
         connection
       })(connection => F.blocking(connection.close()))
-      .map(new JmsBroker[F](_, settings, entropy))
+      .map(client => Classified.broker[F, Array[Byte]](new JmsBroker[F](client, settings, entropy))(told))
 }
 
 private final class JmsBroker[F[_]](

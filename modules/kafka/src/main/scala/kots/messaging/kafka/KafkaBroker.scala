@@ -27,6 +27,19 @@ import scala.jdk.CollectionConverters._
 /** Kafka adapter: acknowledgement is an offset commit, retry a republish. */
 object KafkaBroker {
 
+  private[kafka] val classification: PartialFunction[Throwable, MqError] = {
+    case error: org.apache.kafka.common.errors.AuthenticationException => MqError.Refused(error.getMessage, Some(error))
+    case error: org.apache.kafka.common.errors.AuthorizationException => MqError.Refused(error.getMessage, Some(error))
+    case error: org.apache.kafka.common.errors.SerializationException => MqError.Poison(error.getMessage, Some(error))
+    case error: org.apache.kafka.common.errors.RetriableException => MqError.Transient(error.getMessage, Some(error))
+    case error: org.apache.kafka.common.errors.InterruptException => MqError.Closed(error.getMessage, Some(error))
+    case error: org.apache.kafka.common.errors.WakeupException => MqError.Closed(error.getMessage, Some(error))
+    case error: IllegalStateException => MqError.Closed(error.getMessage, Some(error))
+  }
+
+  private[kafka] val told: Throwable => Throwable =
+    Classified.classify(classification.orElse(Classified.core))
+
   private[kafka] def topicExists(error: Throwable): Boolean =
     error match {
       case _: TopicExistsException => true
@@ -49,7 +62,7 @@ object KafkaBroker {
       .make(F.blocking(new KafkaProducer[Array[Byte], Array[Byte]](producerProperties(settings))))(
         client => F.blocking(client.close(JavaDuration.ofSeconds(5)))
       )
-      .map(new KafkaBroker[F](_, settings, entropy))
+      .map(client => Classified.broker[F, Array[Byte]](new KafkaBroker[F](client, settings, entropy))(told))
 
   private[kafka] def producerProperties(settings: KafkaSettings): Properties = {
     val properties = new Properties()
