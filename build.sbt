@@ -10,6 +10,7 @@ lazy val commonSettings = Seq(
   libraryDependencies ++= common,
   scalacOptions ++= ScalacOptions.forVersion(scalaVersion.value),
   Test / publishArtifact := false,
+  Test / parallelExecution := false,
   coverageMinimumStmtTotal := 85,
   coverageFailOnMinimum := true,
 )
