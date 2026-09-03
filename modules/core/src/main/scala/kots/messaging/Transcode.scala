@@ -82,7 +82,7 @@ object Transcode {
   private final class Typed[F[_], A](
     val underlying: Delivery[F, Array[Byte]],
     message: Message[A],
-  ) extends Delivery[F, A] {
+  ) extends Delivery.Delegating[F, Array[Byte], A](underlying) {
     val envelope: Envelope[A] =
       Envelope(
         underlying.envelope.id,
@@ -90,10 +90,5 @@ object Transcode {
         underlying.envelope.attempt,
         underlying.envelope.redelivered,
       )
-    val ack: F[Unit] = underlying.ack
-    val reject: F[Unit] = underlying.reject
-    val release: F[Unit] = underlying.release
-    val deadLetter: F[Unit] = underlying.deadLetter
-    def extend(by: FiniteDuration): F[Unit] = underlying.extend(by)
   }
 }
