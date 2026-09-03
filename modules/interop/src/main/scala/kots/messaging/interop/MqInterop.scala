@@ -65,6 +65,16 @@ object MqInterop {
         fk(consumer.ackAll(mapped)) *> others.traverse_(_.ack)
       }
 
+      def rejectAll(deliveries: List[Delivery[G, A]]): G[Unit] = {
+        val (mapped, others) = split(deliveries)
+        fk(consumer.rejectAll(mapped)) *> others.traverse_(_.reject)
+      }
+
+      def releaseAll(deliveries: List[Delivery[G, A]]): G[Unit] = {
+        val (mapped, others) = split(deliveries)
+        fk(consumer.releaseAll(mapped)) *> others.traverse_(_.release)
+      }
+
       def extendAll(deliveries: List[Delivery[G, A]], by: FiniteDuration): G[Unit] = {
         val (mapped, others) = split(deliveries)
         fk(consumer.extendAll(mapped, by)) *> others.traverse_(_.extend(by))

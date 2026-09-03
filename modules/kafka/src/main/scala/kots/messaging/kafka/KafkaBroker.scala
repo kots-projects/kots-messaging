@@ -277,6 +277,12 @@ private final class KafkaBroker[F[_]](
         guard.lock.surround(commit(records)) *> others.traverse_(_.ack)
       }
 
+      def rejectAll(deliveries: List[Delivery[F, Array[Byte]]]): F[Unit] =
+        deliveries.traverse_(_.reject)
+
+      def releaseAll(deliveries: List[Delivery[F, Array[Byte]]]): F[Unit] =
+        deliveries.traverse_(_.release)
+
       def extendAll(deliveries: List[Delivery[F, Array[Byte]]], by: FiniteDuration): F[Unit] =
         if (deliveries.isEmpty) F.unit
         else F.raiseError(CapabilityUnsupported(Capability.LeaseExtension))

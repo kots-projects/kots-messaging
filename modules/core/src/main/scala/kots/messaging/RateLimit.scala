@@ -37,6 +37,10 @@ object RateLimit {
 
         def ackAll(deliveries: List[Delivery[F, A]]): F[Unit] = consumer.ackAll(deliveries)
 
+        def rejectAll(deliveries: List[Delivery[F, A]]): F[Unit] = consumer.rejectAll(deliveries)
+
+        def releaseAll(deliveries: List[Delivery[F, A]]): F[Unit] = consumer.releaseAll(deliveries)
+
         def extendAll(deliveries: List[Delivery[F, A]], by: FiniteDuration): F[Unit] =
           consumer.extendAll(deliveries, by)
       }
