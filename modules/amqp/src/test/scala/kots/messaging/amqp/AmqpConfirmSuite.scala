@@ -23,6 +23,24 @@ final class AmqpConfirmSuite extends AmqpSuite {
     }
   }
 
+  test("a publish to an undeclared destination is refused by default, not discarded") {
+    val missing = queue("undeclared-default")
+    AmqpTestSupport.broker(AmqpSettings.local(AmqpTestSupport.uri)).use { broker =>
+      broker.producer(missing).use(_.send(Message.of("body"))).attempt.map(result =>
+        assert(result.left.exists(_.isInstanceOf[MqError.Refused]), result.toString)
+      )
+    }
+  }
+
+  test("a publish to an undeclared destination can be allowed to drop by a stated setting") {
+    val missing = queue("undeclared-allowed")
+    AmqpTestSupport.broker(AmqpSettings.local(AmqpTestSupport.uri).withMandatory(false)).use { broker =>
+      broker.producer(missing).use(_.send(Message.of("body"))).attempt.map(result =>
+        assert(result.isRight, result.toString)
+      )
+    }
+  }
+
   test("an unroutable mandatory publish fails the effect") {
     val missing = queue("never-declared")
     AmqpTestSupport.broker(AmqpSettings.local(AmqpTestSupport.uri).withMandatory(true)).use {

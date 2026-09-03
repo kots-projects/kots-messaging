@@ -22,7 +22,7 @@ final case class AmqpSettings(
 object AmqpSettings {
 
   def local(uri: String): AmqpSettings =
-    AmqpSettings(List(uri), mandatory = false, 5.seconds, 200.millis, Some("kots-messaging"))
+    AmqpSettings(List(uri), mandatory = true, 5.seconds, 200.millis, Some("kots-messaging"))
 }
 
 /** Why the broker would not take a publish. */
