@@ -11,13 +11,15 @@ final case class MetricCounts(
   redelivered: Int,
   acknowledged: Int,
   rejected: Int,
+  released: Int,
+  deadLettered: Int,
   publishLatencies: List[FiniteDuration],
   receiveLatencies: List[FiniteDuration],
   timesToAck: List[FiniteDuration],
 )
 
 object MetricCounts {
-  val empty: MetricCounts = MetricCounts(0, 0, 0, 0, 0, Nil, Nil, Nil)
+  val empty: MetricCounts = MetricCounts(0, 0, 0, 0, 0, 0, 0, Nil, Nil, Nil)
 }
 
 /** Metrics sink that records what the port was told, for assertions. */
@@ -27,6 +29,8 @@ final class MetricsProbe(state: Ref[IO, MetricCounts]) extends MqMetrics[IO] {
   val redelivered: IO[Unit] = state.update(c => c.copy(redelivered = c.redelivered + 1))
   val acknowledged: IO[Unit] = state.update(c => c.copy(acknowledged = c.acknowledged + 1))
   val rejected: IO[Unit] = state.update(c => c.copy(rejected = c.rejected + 1))
+  val released: IO[Unit] = state.update(c => c.copy(released = c.released + 1))
+  val deadLettered: IO[Unit] = state.update(c => c.copy(deadLettered = c.deadLettered + 1))
 
   def publishLatency(duration: FiniteDuration): IO[Unit] =
     state.update(c => c.copy(publishLatencies = c.publishLatencies :+ duration))

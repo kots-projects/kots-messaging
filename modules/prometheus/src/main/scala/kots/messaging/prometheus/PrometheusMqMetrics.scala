@@ -20,6 +20,9 @@ object PrometheusMqMetrics {
         counter(registry, "kots_messaging_redelivered", "deliveries past their first attempt")
       val acknowledgedTotal = counter(registry, "kots_messaging_acknowledged", "deliveries acknowledged")
       val rejectedTotal = counter(registry, "kots_messaging_rejected", "deliveries rejected")
+      val releasedTotal = counter(registry, "kots_messaging_released", "deliveries released")
+      val deadLetteredTotal =
+        counter(registry, "kots_messaging_dead_lettered", "deliveries dead-lettered")
       val publishSeconds = histogram(registry, "kots_messaging_publish_latency_seconds", "publish latency")
       val receiveSeconds = histogram(registry, "kots_messaging_receive_latency_seconds", "receive latency")
       val ackSeconds = histogram(registry, "kots_messaging_time_to_ack_seconds", "time to acknowledge")
@@ -33,6 +36,8 @@ object PrometheusMqMetrics {
           val redelivered: F[Unit] = F.delay(redeliveredTotal.labelValues(name).inc())
           val acknowledged: F[Unit] = F.delay(acknowledgedTotal.labelValues(name).inc())
           val rejected: F[Unit] = F.delay(rejectedTotal.labelValues(name).inc())
+          val released: F[Unit] = F.delay(releasedTotal.labelValues(name).inc())
+          val deadLettered: F[Unit] = F.delay(deadLetteredTotal.labelValues(name).inc())
 
           def publishLatency(duration: FiniteDuration): F[Unit] =
             F.delay(publishSeconds.labelValues(name).observe(seconds(duration)))

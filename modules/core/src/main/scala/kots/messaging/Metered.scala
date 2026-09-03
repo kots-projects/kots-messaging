@@ -72,9 +72,9 @@ object Metered {
 
       val reject: F[Unit] = delivery.reject *> metrics.rejected
 
-      val release: F[Unit] = delivery.release
+      val release: F[Unit] = delivery.release *> metrics.released
 
-      val deadLetter: F[Unit] = delivery.deadLetter
+      val deadLetter: F[Unit] = delivery.deadLetter *> metrics.deadLettered
 
       def extend(by: FiniteDuration): F[Unit] = delivery.extend(by)
     }

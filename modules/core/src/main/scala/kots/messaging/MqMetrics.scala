@@ -11,6 +11,8 @@ trait MqMetrics[F[_]] {
   def redelivered: F[Unit]
   def acknowledged: F[Unit]
   def rejected: F[Unit]
+  def released: F[Unit]
+  def deadLettered: F[Unit]
   def publishLatency(duration: FiniteDuration): F[Unit]
   def receiveLatency(duration: FiniteDuration): F[Unit]
   def timeToAck(duration: FiniteDuration): F[Unit]
@@ -26,6 +28,8 @@ object MqMetrics {
       val redelivered: F[Unit] = F.unit
       val acknowledged: F[Unit] = F.unit
       val rejected: F[Unit] = F.unit
+      val released: F[Unit] = F.unit
+      val deadLettered: F[Unit] = F.unit
       def publishLatency(duration: FiniteDuration): F[Unit] = F.unit
       def receiveLatency(duration: FiniteDuration): F[Unit] = F.unit
       def timeToAck(duration: FiniteDuration): F[Unit] = F.unit
