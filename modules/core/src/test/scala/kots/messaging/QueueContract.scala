@@ -422,6 +422,29 @@ abstract class QueueContract extends CatsEffectSuite {
     }
   }
 
+  test("a handler that fails shows the message coming back") {
+    withEndpoints { (producer, consumer) =>
+      for {
+        _ <- producer.send(Message.of("body"))
+        first <- CapabilityChecks.receiveWithin(consumer, 10.seconds)
+        _ <- first.traverse_(delivery =>
+          Semantics.settleWith(delivery, Handling.default)(_ =>
+            IO.raiseError[Settlement](new RuntimeException("boom")),
+          ),
+        )
+        again <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
+        _ <- again.traverse_(_.ack)
+      } yield {
+        assertEquals(first.map(_.envelope.message.payload), Some("body"))
+        assertEquals(again.map(_.envelope.message.payload), Some("body"))
+        assert(
+          again.exists(delivery => delivery.envelope.redelivered || delivery.envelope.attempt > 1),
+          s"a failed handler's message came back as a first delivery: $again",
+        )
+      }
+    }
+  }
+
   test("a delivery that came back says so") {
     withEndpoints { (producer, consumer) =>
       for {
