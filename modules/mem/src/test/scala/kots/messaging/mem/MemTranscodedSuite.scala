@@ -38,3 +38,26 @@ final class MemTranscodeFailureSuite extends CatsEffectSuite {
     } yield assert(result.left.exists(_.isInstanceOf[CodecError]))
   }
 }
+
+final class MemTranscodeRedeliveredSuite extends CatsEffectSuite {
+
+  private val destination = Destination("redelivered")
+
+  test("a transcoded redelivery keeps the redelivered flag") {
+    for {
+      raw <- MemBroker.create[IO, Array[Byte]](Entropy.const[IO](1.0))
+      typed = Transcode.broker(raw, Codec.utf8)
+      flags <- (
+        typed.producer(destination),
+        typed.consumer(destination, ConsumerSettings.default.withBackoff(Backoff.none)),
+      ).tupled.use { case (producer, consumer) =>
+        for {
+          _ <- producer.send(Message.of("body"))
+          first <- consumer.receive
+          _ <- first.traverse_(_.reject)
+          second <- consumer.receive
+        } yield (first.map(_.envelope.redelivered), second.map(_.envelope.redelivered))
+      }
+    } yield assertEquals(flags, (Some(false), Some(true)))
+  }
+}

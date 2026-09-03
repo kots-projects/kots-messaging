@@ -36,7 +36,7 @@ object StubBroker {
             def send(message: Message[A]): F[MessageId] =
               state.modify { case (queue, published) =>
                 val id = MessageId((published + 1).toString)
-                ((queue :+ Envelope(id, message, 1), published + 1), id)
+                ((queue :+ Envelope(id, message, 1, redelivered = false), published + 1), id)
               }
 
             def sendAfter(message: Message[A], delay: FiniteDuration): F[MessageId] =
