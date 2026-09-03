@@ -32,8 +32,12 @@ import software.amazon.awssdk.services.sqs.model.{
 }
 
 import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.util.Base64
 import scala.concurrent.duration.FiniteDuration
 import scala.jdk.CollectionConverters._
+import scala.util.Try
 
 /** SQS adapter: the lease is a visibility timeout, the budget a redrive. */
 object SqsBroker {
@@ -46,9 +50,40 @@ object SqsBroker {
   private[sqs] val correlationAttribute = "x-mq-correlation-id"
   private[sqs] val replyToAttribute = "x-mq-reply-to"
   private[sqs] val priorityAttribute = "x-mq-priority"
+  private[sqs] val encodingAttribute = "x-mq-encoding"
 
   private[sqs] val reserved: Set[String] =
-    Set(keyAttribute, contentTypeAttribute, correlationAttribute, replyToAttribute, priorityAttribute)
+    Set(
+      keyAttribute,
+      contentTypeAttribute,
+      correlationAttribute,
+      replyToAttribute,
+      priorityAttribute,
+      encodingAttribute,
+    )
+
+  private[sqs] final case class Body(text: String, base64: Boolean)
+
+  private def accepted(point: Int): Boolean =
+    point == 0x9 || point == 0xa || point == 0xd || (point >= 0x20 && point <= 0xd7ff) ||
+      (point >= 0xe000 && point <= 0xfffd) || (point >= 0x10000 && point <= 0x10ffff)
+
+  /** Text where the bytes are readable text the service accepts, else base64. */
+  private[sqs] def encodeBody(bytes: Array[Byte]): Body =
+    Try(
+      java.nio.charset.StandardCharsets.UTF_8.newDecoder
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+        .decode(ByteBuffer.wrap(bytes))
+        .toString
+    ).toOption.filter(_.codePoints().allMatch(point => accepted(point))) match {
+      case Some(text) => Body(text, base64 = false)
+      case None       => Body(Base64.getEncoder.encodeToString(bytes), base64 = true)
+    }
+
+  private[sqs] def decodeBody(text: String, base64: Boolean): Array[Byte] =
+    if (base64) Try(Base64.getDecoder.decode(text)).getOrElse(text.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    else text.getBytes(java.nio.charset.StandardCharsets.UTF_8)
 
   private[sqs] val recoverableCodes: Set[String] =
     Set("ServiceUnavailable", "ThrottlingException", "RequestThrottled", "InternalError")
@@ -380,7 +415,7 @@ private final class SqsBroker[F[_]](
     Envelope(
       MessageId(message.messageId),
       Message(
-        message.body.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1),
+        decodeBody(message.body, attributes.get(encodingAttribute).exists(_.stringValue == "base64")),
         headers,
         attributes.get(keyAttribute).map(value => MessageKey(value.stringValue)),
         carried,
@@ -401,13 +436,13 @@ private final class SqsBroker[F[_]](
       carried.replyTo.map(destination => replyToAttribute -> destination.name),
       carried.priority.map(value => priorityAttribute -> value.toString),
       message.key.map(key => keyAttribute -> key.value),
+      Option.when(encodeBody(message.payload).base64)(encodingAttribute -> "base64"),
     ).flatten.toMap
 
     (message.headers ++ described).map { case (name, value) => name -> attribute(value) }
   }
 
-  private def bodyOf(message: Message[Array[Byte]]): String =
-    new String(message.payload, java.nio.charset.StandardCharsets.ISO_8859_1)
+  private def bodyOf(message: Message[Array[Byte]]): String = encodeBody(message.payload).text
 
   private def publish(
     url: String,
