@@ -24,7 +24,7 @@ final class InteropContractSuite extends QueueContract {
       taskToIo(
         MemBroker
           .create[Task, String](Entropy.const[Task](1.0))
-          .map(MqInterop.mapK(_)(taskToIo))
-      )
+          .map(MqInterop.mapK(_)(taskToIo)),
+      ),
     )
 }

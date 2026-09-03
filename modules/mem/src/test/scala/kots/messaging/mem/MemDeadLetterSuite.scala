@@ -22,14 +22,14 @@ final class MemDeadLetterSuite extends CatsEffectSuite {
       List.fill(rejections)(()).traverse_(_ => consumer.receive.flatMap(_.traverse_(_.reject)))
 
   private def run[A](settings: ConsumerSettings)(
-    f: (Producer[IO, String], Consumer[IO, String], Broker[IO, String]) => IO[A]
+    f: (Producer[IO, String], Consumer[IO, String], Broker[IO, String]) => IO[A],
   ): IO[A] =
     TestControl.executeEmbed(
       MemBroker.create[IO, String](Entropy.const[IO](1.0)).flatMap { broker =>
-        (broker.producer(source), broker.consumer(source, settings)).tupled.use {
-          case (producer, consumer) => f(producer, consumer, broker)
+        (broker.producer(source), broker.consumer(source, settings)).tupled.use { case (producer, consumer) =>
+          f(producer, consumer, broker)
         }
-      }
+      },
     )
 
   private val settings =

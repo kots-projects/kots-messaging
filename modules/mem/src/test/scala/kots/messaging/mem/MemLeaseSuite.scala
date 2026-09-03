@@ -19,14 +19,14 @@ final class MemLeaseSuite extends CatsEffectSuite {
   private val destination = Destination("leases")
 
   private def run[A](settings: ConsumerSettings)(
-    f: (Producer[IO, String], Consumer[IO, String]) => IO[A]
+    f: (Producer[IO, String], Consumer[IO, String]) => IO[A],
   ): IO[A] =
     TestControl.executeEmbed(
       MemBroker.create[IO, String](Entropy.const[IO](1.0)).flatMap { broker =>
         (broker.producer(destination), broker.consumer(destination, settings)).tupled.use {
           case (producer, consumer) => f(producer, consumer)
         }
-      }
+      },
     )
 
   test("a delivery held past its lease is received again with a higher attempt") {

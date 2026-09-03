@@ -9,7 +9,7 @@ final class SemanticsSuite extends CatsEffectSuite {
   private val destination = Destination("semantics")
 
   private def endpoints(
-    f: (Producer[IO, String], Consumer[IO, String]) => IO[Unit]
+    f: (Producer[IO, String], Consumer[IO, String]) => IO[Unit],
   ): IO[Unit] =
     StubBroker.create[IO, String](Capabilities.none).flatMap { broker =>
       (broker.producer(destination), broker.consumer(destination, ConsumerSettings.default)).tupled
@@ -74,7 +74,7 @@ final class SettlementSuite extends CatsEffectSuite {
   private val destination = Destination("settled")
 
   private def endpoints(
-    f: (Producer[IO, String], Consumer[IO, String]) => IO[Unit]
+    f: (Producer[IO, String], Consumer[IO, String]) => IO[Unit],
   ): IO[Unit] =
     StubBroker.create[IO, String](Capabilities.none).flatMap { broker =>
       (broker.producer(destination), broker.consumer(destination, ConsumerSettings.default)).tupled
@@ -82,7 +82,7 @@ final class SettlementSuite extends CatsEffectSuite {
     }
 
   private def handled(outcome: Settlement)(
-    f: (Consumer[IO, String], Option[Delivery[IO, String]]) => IO[Unit]
+    f: (Consumer[IO, String], Option[Delivery[IO, String]]) => IO[Unit],
   ): IO[Unit] =
     endpoints { (producer, consumer) =>
       for {
@@ -110,9 +110,7 @@ final class SettlementSuite extends CatsEffectSuite {
   }
 
   test("a handler that reports dead-letter does not redeliver to its own destination") {
-    handled(Settlement.DeadLetter)((_, next) =>
-      IO(assertEquals(next.map(_.envelope.attempt), None))
-    )
+    handled(Settlement.DeadLetter)((_, next) => IO(assertEquals(next.map(_.envelope.attempt), None)))
   }
 
   test("a raised error settles by the stated default") {
@@ -120,7 +118,9 @@ final class SettlementSuite extends CatsEffectSuite {
       for {
         _ <- producer.send(Message.of("body"))
         outcome <- Semantics
-          .process(consumer, Handling.default.onErrorSettle(Settlement.Drop))(_ => IO.raiseError[Settlement](new RuntimeException("no")))
+          .process(consumer, Handling.default.onErrorSettle(Settlement.Drop))(_ =>
+            IO.raiseError[Settlement](new RuntimeException("no")),
+          )
           .attempt
         next <- consumer.receive
       } yield {

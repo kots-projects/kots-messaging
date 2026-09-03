@@ -20,7 +20,7 @@ object Transcode {
     }
 
   def consumer[F[_], A](underlying: Consumer[F, Array[Byte]], codec: Codec[A])(implicit
-    F: MonadThrow[F]
+    F: MonadThrow[F],
   ): Consumer[F, A] =
     new Consumer[F, A] {
       def receive: F[Option[Delivery[F, A]]] = underlying.receive.flatMap(_.traverse(decode))
@@ -39,11 +39,11 @@ object Transcode {
       }
 
       private def split(
-        deliveries: List[Delivery[F, A]]
+        deliveries: List[Delivery[F, A]],
       ): (List[Delivery[F, Array[Byte]]], List[Delivery[F, A]]) =
         deliveries.foldRight((List.empty[Delivery[F, Array[Byte]]], List.empty[Delivery[F, A]])) {
           case (typed: Typed[F, A], (wrapped, other)) => (typed.underlying :: wrapped, other)
-          case (delivery, (wrapped, other)) => (wrapped, delivery :: other)
+          case (delivery, (wrapped, other))           => (wrapped, delivery :: other)
         }
 
       private def decode(delivery: Delivery[F, Array[Byte]]): F[Delivery[F, A]] =
@@ -52,7 +52,7 @@ object Transcode {
     }
 
   def broker[F[_], A](underlying: Broker[F, Array[Byte]], codec: Codec[A])(implicit
-    F: MonadThrow[F]
+    F: MonadThrow[F],
   ): Broker[F, A] =
     new Broker[F, A] {
       val capabilities: Capabilities = underlying.capabilities

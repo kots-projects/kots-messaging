@@ -24,7 +24,7 @@ final class RecordingProducer(
         failures.modify { current =>
           current.get(message.payload) match {
             case Some(failure) => (current - message.payload, Left(failure))
-            case None => (current, Right(MessageId(message.payload)))
+            case None          => (current, Right(MessageId(message.payload)))
           }
         }
       }
@@ -63,8 +63,8 @@ final class BatchingProducerSuite extends CatsEffectSuite {
     val refused = SendFailure("InvalidMessage", "refused", recoverable = false)
     for {
       recording <- RecordingProducer.create(Map("bad" -> refused))
-      outcomes <- BatchingProducer.resource(recording, settings, Entropy.const[IO](1.0)).use {
-        producer => producer.sendBatch(List(Message.of("good"), Message.of("bad")))
+      outcomes <- BatchingProducer.resource(recording, settings, Entropy.const[IO](1.0)).use { producer =>
+        producer.sendBatch(List(Message.of("good"), Message.of("bad")))
       }
     } yield {
       assertEquals(outcomes.head.map(_.value), Right("good"))
@@ -105,7 +105,7 @@ final class BatchingProducerSuite extends CatsEffectSuite {
     val throttled = SendFailure("ThrottlingException", "slow down", recoverable = true)
     for {
       recording <- RecordingProducer.create(
-        Map("body" -> throttled)
+        Map("body" -> throttled),
       )
       outcomes <- BatchingProducer
         .resource(

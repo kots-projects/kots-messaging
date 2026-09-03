@@ -27,4 +27,4 @@ object Capabilities {
 
 /** Raised when a caller asks for a feature the broker does not have. */
 final case class CapabilityUnsupported(capability: Capability)
-  extends RuntimeException(s"unsupported capability: $capability")
+    extends RuntimeException(s"unsupported capability: $capability")

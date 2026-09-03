@@ -51,7 +51,7 @@ object MqInterop {
     }
 
   def consumerK[F[_], G[_], A](consumer: Consumer[F, A])(fk: F ~> G)(implicit
-    G: cats.Applicative[G]
+    G: cats.Applicative[G],
   ): Consumer[G, A] =
     new Consumer[G, A] {
       def receive: G[Option[Delivery[G, A]]] =

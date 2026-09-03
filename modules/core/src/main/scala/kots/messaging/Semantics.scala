@@ -28,25 +28,25 @@ object Semantics {
 
   /** Acknowledges after the caller's effect succeeds; a failure redelivers. */
   def atLeastOnce[F[_], A](consumer: Consumer[F, A])(handle: Envelope[A] => F[Unit])(implicit
-    F: MonadCancelThrow[F]
+    F: MonadCancelThrow[F],
   ): F[Option[Envelope[A]]] =
     consumer.receive.flatMap(_.traverse { delivery =>
       F.guaranteeCase(handle(delivery.envelope)) {
         case Outcome.Succeeded(_) => delivery.ack
-        case Outcome.Canceled() => delivery.release
-        case _ => delivery.reject
+        case Outcome.Canceled()   => delivery.release
+        case _                    => delivery.reject
       }.as(delivery.envelope)
     })
 
   /** Runs the handler and settles the delivery the way the handler asked. */
   def process[F[_], A](consumer: Consumer[F, A], handling: Handling)(
-    handle: Envelope[A] => F[Settlement]
+    handle: Envelope[A] => F[Settlement],
   )(implicit F: Temporal[F]): F[Option[Envelope[A]]] =
     consumer.receive.flatMap(_.traverse(settleWith(_, handling)(handle)))
 
   /** One delivery through a handler, settled by its outcome. */
   def settleWith[F[_], A](delivery: Delivery[F, A], handling: Handling)(
-    handle: Envelope[A] => F[Settlement]
+    handle: Envelope[A] => F[Settlement],
   )(implicit F: Temporal[F]): F[Envelope[A]] = {
     val work = handle(delivery.envelope).handleError(handling.onError)
     val bounded =
@@ -57,22 +57,23 @@ object Semantics {
     }
     F.guaranteeCase(renewed) {
       case Outcome.Succeeded(_) => F.unit
-      case Outcome.Canceled() => delivery.release
-      case Outcome.Errored(_) => delivery.reject
-    }.flatMap(settle(delivery, _)).as(delivery.envelope)
+      case Outcome.Canceled()   => delivery.release
+      case Outcome.Errored(_)   => delivery.reject
+    }.flatMap(settle(delivery, _))
+      .as(delivery.envelope)
   }
 
   private def settle[F[_], A](delivery: Delivery[F, A], settlement: Settlement): F[Unit] =
     settlement match {
-      case Settlement.Done => delivery.ack
-      case Settlement.Drop => delivery.ack
-      case Settlement.Retry => delivery.reject
-      case Settlement.Release => delivery.release
+      case Settlement.Done       => delivery.ack
+      case Settlement.Drop       => delivery.ack
+      case Settlement.Retry      => delivery.reject
+      case Settlement.Release    => delivery.release
       case Settlement.DeadLetter => delivery.deadLetter
     }
 
   private def alreadySettled[F[_], A](
-    delivery: Delivery[F, A]
+    delivery: Delivery[F, A],
   )(implicit F: Applicative[F]): Delivery[F, A] =
     new Delivery[F, A] {
       val envelope: Envelope[A] = delivery.envelope

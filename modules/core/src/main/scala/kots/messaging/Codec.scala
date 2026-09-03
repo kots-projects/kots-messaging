@@ -42,7 +42,7 @@ object Codec {
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
             .decode(ByteBuffer.wrap(bytes))
-            .toString
+            .toString,
         ).toEither.left.map(_ => CodecError("not valid utf-8"))
     }
 }

@@ -51,7 +51,7 @@ object Metered {
         clock.timed(read).flatMap { case (elapsed, deliveries) =>
           metrics.receiveLatency(elapsed) *>
             deliveries.traverse_(delivery =>
-              metrics.received *> metrics.redelivered.whenA(delivery.envelope.attempt > 1)
+              metrics.received *> metrics.redelivered.whenA(delivery.envelope.attempt > 1),
             ) *>
             clock.monotonic.map(at => deliveries.map(settled(_, metrics, at)))
         }

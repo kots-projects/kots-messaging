@@ -47,7 +47,7 @@ private final class MemBroker[F[_], A](
   state: Ref[F, MemBroker.State[A]],
   entropy: Entropy[F],
 )(implicit F: Temporal[F])
-  extends Broker[F, A] {
+    extends Broker[F, A] {
 
   import MemBroker._
 
@@ -66,13 +66,13 @@ private final class MemBroker[F[_], A](
   val admin: Admin[F] = new Admin[F] {
 
     def depth(destination: Destination): F[Option[Long]] =
-      state.get.map(current =>
-        Some(current.ready.getOrElse(destination, Vector.empty).size.toLong)
-      )
+      state.get.map(current => Some(current.ready.getOrElse(destination, Vector.empty).size.toLong))
 
     def declare(destination: Destination): F[Unit] =
       state.update(current =>
-        current.copy(ready = current.ready.updated(destination, current.ready.getOrElse(destination, Vector.empty)))
+        current.copy(ready =
+          current.ready.updated(destination, current.ready.getOrElse(destination, Vector.empty)),
+        ),
       )
 
     def purge(destination: Destination): F[Option[Long]] =
@@ -86,7 +86,7 @@ private final class MemBroker[F[_], A](
         current.copy(
           ready = current.ready - destination,
           leased = current.leased.filterNot { case (_, lease) => lease.destination == destination },
-        )
+        ),
       )
   }
 
@@ -120,8 +120,8 @@ private final class MemBroker[F[_], A](
     Resource
       .eval(
         state.modify(current =>
-          (current.copy(consumers = current.consumers + 1), ConsumerId(current.consumers + 1))
-        )
+          (current.copy(consumers = current.consumers + 1), ConsumerId(current.consumers + 1)),
+        ),
       )
       .map(holder =>
         new Consumer[F, A] {
@@ -140,7 +140,7 @@ private final class MemBroker[F[_], A](
 
           def extendAll(deliveries: List[Delivery[F, A]], by: FiniteDuration): F[Unit] =
             deliveries.traverse_(_.extend(by))
-        }
+        },
       )
 
   private def delivery(taken: Envelope[A], token: Long): Delivery[F, A] =
@@ -150,7 +150,7 @@ private final class MemBroker[F[_], A](
 
       val ack: F[Unit] =
         state.update(current =>
-          held(current).fold(current)(_ => current.copy(leased = current.leased - taken.id))
+          held(current).fold(current)(_ => current.copy(leased = current.leased - taken.id)),
         )
 
       val reject: F[Unit] =
@@ -159,7 +159,7 @@ private final class MemBroker[F[_], A](
           sample <- entropy.nextDouble
           _ <- state.update { current =>
             held(current) match {
-              case None => current
+              case None        => current
               case Some(lease) =>
                 requeue(
                   current.copy(leased = current.leased - taken.id),
@@ -183,7 +183,7 @@ private final class MemBroker[F[_], A](
                 current.copy(leased = current.leased - taken.id),
                 lease.destination,
                 Pending(lease.envelope, now, lease.messageExpiresAt),
-              )
+              ),
             )
           }
         }
@@ -204,8 +204,8 @@ private final class MemBroker[F[_], A](
           state.update { current =>
             held(current).fold(current)(lease =>
               current.copy(
-                leased = current.leased.updated(taken.id, lease.copy(expiresAt = now + by))
-              )
+                leased = current.leased.updated(taken.id, lease.copy(expiresAt = now + by)),
+              ),
             )
           }
         }
@@ -238,12 +238,20 @@ private final class MemBroker[F[_], A](
       else {
         val queue = accumulated.ready.getOrElse(destination, Vector.empty)
         queue.indexWhere(_.visibleAt <= now) match {
-          case -1 => (accumulated, taken.reverse)
+          case -1    => (accumulated, taken.reverse)
           case index =>
             val pending = queue(index)
             val token = accumulated.leases + 1L
             val lease =
-              Leased(destination, pending.envelope, pending.expiresAt, now + settings.lease, settings, holder, token)
+              Leased(
+                destination,
+                pending.envelope,
+                pending.expiresAt,
+                now + settings.lease,
+                settings,
+                holder,
+                token,
+              )
             loop(
               accumulated.copy(
                 ready = accumulated.ready.updated(destination, queue.patch(index, Vector.empty, 1)),
@@ -261,9 +269,8 @@ private final class MemBroker[F[_], A](
 
   private def sweep(current: State[A], now: FiniteDuration, sample: Double): State[A] = {
     val expired = current.leased.values.filter(_.expiresAt <= now).toList
-    expired.foldLeft(current.copy(leased = current.leased -- expired.map(_.envelope.id))) {
-      (acc, lease) =>
-        requeue(acc, lease.destination, lease.envelope, lease.messageExpiresAt, lease.settings, now, sample)
+    expired.foldLeft(current.copy(leased = current.leased -- expired.map(_.envelope.id))) { (acc, lease) =>
+      requeue(acc, lease.destination, lease.envelope, lease.messageExpiresAt, lease.settings, now, sample)
     }
   }
 
@@ -277,9 +284,7 @@ private final class MemBroker[F[_], A](
     sample: Double,
   ): State[A] =
     if (envelope.attempt >= settings.maxAttempts)
-      settings.deadLetter.fold(current)(parked =>
-        push(current, parked, Pending(envelope, now, None))
-      )
+      settings.deadLetter.fold(current)(parked => push(current, parked, Pending(envelope, now, None)))
     else {
       val next = envelope.copy(attempt = envelope.attempt + 1, redelivered = true)
       push(
@@ -296,6 +301,6 @@ private final class MemBroker[F[_], A](
   private def push(current: State[A], destination: Destination, pending: Pending[A]): State[A] =
     current.copy(
       ready = current.ready
-        .updated(destination, current.ready.getOrElse(destination, Vector.empty) :+ pending)
+        .updated(destination, current.ready.getOrElse(destination, Vector.empty) :+ pending),
     )
 }

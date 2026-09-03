@@ -51,16 +51,16 @@ abstract class QueueContract extends CatsEffectSuite {
   }
 
   private def withEndpoints[A](
-    f: (Producer[IO, String], Consumer[IO, String]) => IO[A]
+    f: (Producer[IO, String], Consumer[IO, String]) => IO[A],
   ): IO[A] = withSettings(settings)(f)
 
   private def withSettings[A](chosen: ConsumerSettings)(
-    f: (Producer[IO, String], Consumer[IO, String]) => IO[A]
+    f: (Producer[IO, String], Consumer[IO, String]) => IO[A],
   ): IO[A] =
     broker.use { b =>
       val destination = fresh
-      (b.producer(destination), b.consumer(destination, chosen)).tupled.use {
-        case (producer, consumer) => f(producer, consumer)
+      (b.producer(destination), b.consumer(destination, chosen)).tupled.use { case (producer, consumer) =>
+        f(producer, consumer)
       }
     }
 
@@ -108,11 +108,13 @@ abstract class QueueContract extends CatsEffectSuite {
     whenDeclared(Capability.Expiry) { b =>
       val destination = fresh
       for {
-        _ <- b.producer(destination).use(
-          _.send(
-            Message.of("fleeting").withProperties(MessageProperties.default.withExpiry(1.second))
+        _ <- b
+          .producer(destination)
+          .use(
+            _.send(
+              Message.of("fleeting").withProperties(MessageProperties.default.withExpiry(1.second)),
+            ),
           )
-        )
         _ <- IO.sleep(3.seconds)
         _ <- b.consumer(destination, settings).use { consumer =>
           for {
@@ -122,9 +124,9 @@ abstract class QueueContract extends CatsEffectSuite {
           } yield ()
         }
         _ <- b.producer(destination).use(_.send(Message.of("lasting")))
-        kept <- b.consumer(destination, settings).use(consumer =>
-          CapabilityChecks.receiveWithin(consumer, 10.seconds).flatTap(_.traverse_(_.ack))
-        )
+        kept <- b
+          .consumer(destination, settings)
+          .use(consumer => CapabilityChecks.receiveWithin(consumer, 10.seconds).flatTap(_.traverse_(_.ack)))
       } yield assertEquals(kept.map(_.envelope.message.payload), Some("lasting"))
     }
   }
@@ -165,7 +167,7 @@ abstract class QueueContract extends CatsEffectSuite {
 
   test("receiving from a drained destination yields nothing") {
     withEndpoints((_, consumer) =>
-      consumer.receive.map(received => assertEquals(received.map(_.envelope.attempt), None))
+      consumer.receive.map(received => assertEquals(received.map(_.envelope.attempt), None)),
     )
   }
 
@@ -175,7 +177,7 @@ abstract class QueueContract extends CatsEffectSuite {
       for {
         _ <- bodies.traverse_(body => producer.send(Message.of(body)))
         received <- bodies.traverse(_ =>
-          CapabilityChecks.receiveWithin(consumer, 10.seconds).flatTap(_.traverse_(_.ack))
+          CapabilityChecks.receiveWithin(consumer, 10.seconds).flatTap(_.traverse_(_.ack)),
         )
       } yield assertEquals(received.map(_.map(_.envelope.message.payload)), bodies.map(_.some))
     }
@@ -199,13 +201,12 @@ abstract class QueueContract extends CatsEffectSuite {
   test("a batch receive returns no more than the maximum asked for") {
     broker.use { b =>
       val destination = fresh
-      (b.producer(destination), b.consumer(destination, settings)).tupled.use {
-        case (producer, consumer) =>
-          val bodies = List("one", "two", "three")
-          for {
-            _ <- bodies.traverse_(body => producer.send(Message.of(body)))
-            batch <- CapabilityChecks.batchWithin(consumer, 2, 10.seconds)
-          } yield assert(batch.size == 2)
+      (b.producer(destination), b.consumer(destination, settings)).tupled.use { case (producer, consumer) =>
+        val bodies = List("one", "two", "three")
+        for {
+          _ <- bodies.traverse_(body => producer.send(Message.of(body)))
+          batch <- CapabilityChecks.batchWithin(consumer, 2, 10.seconds)
+        } yield assert(batch.size == 2)
       }
     }
   }
@@ -244,14 +245,13 @@ abstract class QueueContract extends CatsEffectSuite {
   test("a delay is honoured where it is declared and refused where it is not") {
     broker.use { b =>
       val destination = fresh
-      (b.producer(destination), b.consumer(destination, settings)).tupled.use {
-        case (producer, consumer) =>
-          if (b.capabilities.has(Capability.Delay)) CapabilityChecks.delay(producer, consumer)
-          else
-            producer
-              .sendAfter(Message.of("body"), 1.second)
-              .attempt
-              .map(result => assert(result.left.exists(_.isInstanceOf[CapabilityUnsupported])))
+      (b.producer(destination), b.consumer(destination, settings)).tupled.use { case (producer, consumer) =>
+        if (b.capabilities.has(Capability.Delay)) CapabilityChecks.delay(producer, consumer)
+        else
+          producer
+            .sendAfter(Message.of("body"), 1.second)
+            .attempt
+            .map(result => assert(result.left.exists(_.isInstanceOf[CapabilityUnsupported])))
       }
     }
   }
@@ -280,14 +280,13 @@ abstract class QueueContract extends CatsEffectSuite {
   test("the admin port reports a depth or nothing at all") {
     broker.use { b =>
       val destination = fresh
-      (b.producer(destination), b.consumer(destination, settings)).tupled.use {
-        case (producer, consumer) =>
-          for {
-            _ <- producer.send(Message.of("body"))
-            depth <- b.admin.depth(destination)
-            received <- CapabilityChecks.receiveWithin(consumer, 10.seconds)
-            _ <- received.traverse_(_.ack)
-          } yield depth.foreach(value => assert(value >= 0L, s"a depth of $value"))
+      (b.producer(destination), b.consumer(destination, settings)).tupled.use { case (producer, consumer) =>
+        for {
+          _ <- producer.send(Message.of("body"))
+          depth <- b.admin.depth(destination)
+          received <- CapabilityChecks.receiveWithin(consumer, 10.seconds)
+          _ <- received.traverse_(_.ack)
+        } yield depth.foreach(value => assert(value >= 0L, s"a depth of $value"))
       }
     }
   }
