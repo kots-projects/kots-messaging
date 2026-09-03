@@ -12,6 +12,7 @@ object Capability {
   case object LeaseExtension extends Capability
   case object Topology extends Capability
   case object Expiry extends Capability
+  case object Timestamp extends Capability
 }
 
 /** What one adapter declares it honours. */

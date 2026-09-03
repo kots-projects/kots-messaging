@@ -103,6 +103,7 @@ private final class AmqpBroker[F[_]](
       Capability.DeadLetter,
       Capability.Topology,
       Capability.Expiry,
+      Capability.Timestamp,
     )
 
   val events: BrokerEvents[F] = new BrokerEvents[F] {
@@ -428,6 +429,7 @@ private final class AmqpBroker[F[_]](
       priority = Option(pushed.properties.getPriority).map(_.intValue),
       persistent = Option(pushed.properties.getDeliveryMode).forall(_.intValue == 2),
       expiry = Option(pushed.properties.getExpiration).flatMap(_.toLongOption).map(_.millis),
+      timestamp = Option(pushed.properties.getTimestamp).map(_.toInstant),
     )
     Envelope(
       MessageId(id),
@@ -470,8 +472,10 @@ private final class AmqpBroker[F[_]](
       val replied = carried.replyTo.fold(correlated)(destination => correlated.replyTo(destination.name))
       val prioritised =
         carried.priority.fold(replied)(value => replied.priority(Integer.valueOf(value)))
+      val dated =
+        carried.timestamp.fold(prioritised)(at => prioritised.timestamp(java.util.Date.from(at)))
       val lifetime = expiration.orElse(carried.expiry.map(_.toMillis.max(0L).toString))
-      val properties = lifetime.fold(prioritised)(prioritised.expiration).build()
+      val properties = lifetime.fold(dated)(dated.expiration).build()
 
       val send: F[Deferred[F, Either[String, Unit]]] =
         F.deferred[Either[String, Unit]].flatTap { confirmation =>

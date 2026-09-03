@@ -1,5 +1,6 @@
 package kots.messaging
 
+import java.time.Instant
 import scala.concurrent.duration.FiniteDuration
 
 /** Identity a broker gives a published message. */
@@ -16,6 +17,7 @@ final case class MessageProperties(
   priority: Option[Int],
   persistent: Boolean,
   expiry: Option[FiniteDuration],
+  timestamp: Option[Instant] = None,
 ) {
   def withContentType(value: String): MessageProperties = copy(contentType = Some(value))
   def withCorrelationId(value: String): MessageProperties = copy(correlationId = Some(value))
@@ -23,6 +25,7 @@ final case class MessageProperties(
   def withPriority(value: Int): MessageProperties = copy(priority = Some(value))
   def withPersistent(value: Boolean): MessageProperties = copy(persistent = value)
   def withExpiry(after: FiniteDuration): MessageProperties = copy(expiry = Some(after))
+  def withTimestamp(at: Instant): MessageProperties = copy(timestamp = Some(at))
 }
 
 object MessageProperties {
