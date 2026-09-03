@@ -24,8 +24,4 @@ object Handling {
 
   /** A failure retries; the lease is neither renewed nor bounded. */
   val default: Handling = Handling(_ => Settlement.Retry, None, None, Settlement.Retry)
-
-  /** Renews at half the lease and gives the handler the lease to finish in. */
-  def within(lease: FiniteDuration): Handling =
-    default.renewingEvery(lease / 2).withTimeout(lease, Settlement.Retry)
 }
