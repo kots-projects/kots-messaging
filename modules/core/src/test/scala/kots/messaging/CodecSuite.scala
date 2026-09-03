@@ -15,6 +15,13 @@ final class CodecSuite extends FunSuite {
     assertEquals(roundTrip(Codec.utf8, "ключ"), Right("ключ"))
   }
 
+  test("the utf8 codec rejects malformed input without echoing it") {
+    val malformed = Array[Byte](0x58, 0xc3.toByte, 0x28)
+    val result = Codec.utf8.decode(malformed)
+    assert(result.isLeft)
+    assert(result.left.exists(!_.description.contains("X")))
+  }
+
   test("the byte codec round-trips its input") {
     assertEquals(roundTrip(Codec.bytes, Array[Byte](1, 2, 3)).map(_.toList), Right(List[Byte](1, 2, 3)))
   }
