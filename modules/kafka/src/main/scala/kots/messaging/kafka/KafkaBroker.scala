@@ -48,12 +48,20 @@ object KafkaBroker {
 
   private[kafka] val attemptHeader = "x-mq-attempt"
   private[kafka] val contentTypeHeader = "x-mq-content-type"
+  private[kafka] val contentEncodingHeader = "x-mq-content-encoding"
   private[kafka] val correlationHeader = "x-mq-correlation-id"
   private[kafka] val replyToHeader = "x-mq-reply-to"
   private[kafka] val priorityHeader = "x-mq-priority"
 
   private[kafka] val reserved: Set[String] =
-    Set(attemptHeader, contentTypeHeader, correlationHeader, replyToHeader, priorityHeader)
+    Set(
+      attemptHeader,
+      contentTypeHeader,
+      contentEncodingHeader,
+      correlationHeader,
+      replyToHeader,
+      priorityHeader,
+    )
 
   def bytes[F[_]](settings: KafkaSettings, entropy: Entropy[F])(implicit
     F: Async[F]
@@ -130,6 +138,7 @@ object KafkaBroker {
     val attempt = headers.get(attemptHeader).flatMap(_.toIntOption).getOrElse(1)
     val carried = MessageProperties(
       contentType = headers.get(contentTypeHeader),
+      contentEncoding = headers.get(contentEncodingHeader),
       correlationId = headers.get(correlationHeader),
       replyTo = headers.get(replyToHeader).flatMap(Destination.parse(_).toOption),
       priority = headers.get(priorityHeader).flatMap(_.toIntOption),
@@ -437,6 +446,9 @@ private final class KafkaBroker[F[_]](
     val carried = message.properties
     carried.contentType.foreach(value =>
       record.headers.add(new RecordHeader(contentTypeHeader, value.getBytes(UTF_8)))
+    )
+    carried.contentEncoding.foreach(value =>
+      record.headers.add(new RecordHeader(contentEncodingHeader, value.getBytes(UTF_8)))
     )
     carried.correlationId.foreach(value =>
       record.headers.add(new RecordHeader(correlationHeader, value.getBytes(UTF_8)))
