@@ -13,6 +13,7 @@ object Capability {
   case object Topology extends Capability
   case object Expiry extends Capability
   case object Timestamp extends Capability
+  case object TypedHeaders extends Capability
 }
 
 /** What one adapter declares it honours. */

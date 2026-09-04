@@ -125,6 +125,35 @@ abstract class QueueContract extends CatsEffectSuite {
     }
   }
 
+  test("typed headers keep their type through a receive and a republish where declared") {
+    whenDeclared(Capability.TypedHeaders) { b =>
+      val destination = fresh
+      val sent = Map[String, Header](
+        "retries" -> Header.Whole(3),
+        "timelimit" -> Header.Items(List(Header.Whole(30), Header.Whole(60))),
+        "ratio" -> Header.Real(0.5),
+        "urgent" -> Header.Flag(true),
+      )
+      for {
+        _ <- declared(b, destination)
+        seen <- b.consumer(destination, settings.withBackoff(Backoff.none)).use { consumer =>
+          for {
+            _ <- b.producer(destination).use(_.send(Message.of("typed").withTyped(sent)))
+            first <- CapabilityChecks.receiveWithin(consumer, 10.seconds)
+            _ <- first.traverse_(_.reject)
+            second <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
+            _ <- second.traverse_(_.ack)
+          } yield (first, second)
+        }
+      } yield {
+        val (first, second) = seen
+        assertEquals(first.map(_.envelope.message.typed), Some(sent))
+        assertEquals(second.map(_.envelope.message.typed), Some(sent))
+        assertEquals(first.flatMap(_.envelope.message.headers.get("retries")), Some("3"))
+      }
+    }
+  }
+
   test("a message keeps its timestamp where the broker carries one") {
     whenDeclared(Capability.Timestamp) { b =>
       val destination = fresh

@@ -42,12 +42,17 @@ final case class Message[A](
   headers: Map[String, String],
   key: Option[MessageKey],
   properties: MessageProperties = MessageProperties.default,
+  typed: Map[String, Header] = Map.empty,
 ) {
 
   /** Same headers, key and properties, another payload. */
-  def as[B](payload: B): Message[B] = Message(payload, headers, key, properties)
+  def as[B](payload: B): Message[B] = Message(payload, headers, key, properties, typed)
 
   def withProperties(values: MessageProperties): Message[A] = copy(properties = values)
+
+  /** Headers with the type a wire format gave them; a typed header also reads in headers as printed. */
+  def withTyped(values: Map[String, Header]): Message[A] =
+    copy(typed = values, headers = headers ++ values.map { case (name, header) => name -> header.printed })
 }
 
 object Message {
