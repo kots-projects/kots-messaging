@@ -165,3 +165,52 @@ final class SettlementSuite extends CatsEffectSuite {
     }
   }
 }
+
+final class SemanticsLostSuite extends CatsEffectSuite {
+
+  private val destination = Names.destination("semantics-lost")
+
+  private final class Doomed(delivery: Delivery[IO, String], gone: IO[Unit])
+      extends Delivery.Delegating[IO, String, String](delivery) {
+    val envelope: Envelope[String] = delivery.envelope
+    override val lost: Option[IO[Unit]] = Some(gone)
+  }
+
+  test("a handler is canceled when its delivery is lost and nothing is settled") {
+    StubBroker.create[IO, String](Capabilities.none).flatMap { broker =>
+      (broker.producer(destination), broker.consumer(destination, ConsumerSettings.default)).tupled.use {
+        case (producer, consumer) =>
+          for {
+            _ <- producer.send(Message.of("body"))
+            taken <- consumer.receive
+            canceled <- IO.deferred[Unit]
+            doomed = taken.map(new Doomed(_, IO.sleep(scala.concurrent.duration.DurationInt(1).second)))
+            _ <- doomed.traverse_(delivery =>
+              Semantics.settleWith(delivery, Handling.default)(_ =>
+                IO.never[Settlement].onCancel(canceled.complete(()).void),
+              ),
+            )
+            wasCanceled <- canceled.tryGet
+            calls <- broker.calls
+          } yield {
+            assertEquals(wasCanceled, Some(()))
+            assertEquals(calls, Nil)
+          }
+      }
+    }
+  }
+
+  test("a delivery that is never lost is settled by its handler as before") {
+    StubBroker.create[IO, String](Capabilities.none).flatMap { broker =>
+      (broker.producer(destination), broker.consumer(destination, ConsumerSettings.default)).tupled.use {
+        case (producer, consumer) =>
+          for {
+            _ <- producer.send(Message.of("body"))
+            taken <- consumer.receive
+            _ <- taken.traverse_(Semantics.settleWith(_, Handling.default)(_ => IO.pure(Settlement.Done)))
+            calls <- broker.calls
+          } yield assertEquals(calls.size, 1)
+      }
+    }
+  }
+}

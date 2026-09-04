@@ -415,6 +415,9 @@ private final class KafkaBroker[F[_]](
             publish(parked, envelope.message, envelope.attempt)
           ) *> guard.lock.surround(commit(List(record)))
 
+        val lost: Option[F[Unit]] = None
+
+
         def extend(by: FiniteDuration): F[Unit] =
           F.raiseError(CapabilityUnsupported(Capability.LeaseExtension))
       }

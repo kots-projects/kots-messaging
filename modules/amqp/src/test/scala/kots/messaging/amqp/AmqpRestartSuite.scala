@@ -63,4 +63,31 @@ final class AmqpRestartSuite extends AmqpSuite {
       }
     }
   }
+
+  test("a handler running across a broker restart is canceled and the message comes back") {
+    val source = queue("restart-handler")
+    AmqpTestSupport.broker().use { broker =>
+      (broker.consumer(source, AmqpTestSupport.settingsWithoutBackoff), broker.producer(source)).tupled.use {
+        case (consumer, producer) =>
+          for {
+            _ <- producer.send(Message.of("body"))
+            held <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
+            canceled <- IO.deferred[Unit]
+            running <- held
+              .traverse(delivery =>
+                Semantics.settleWith(delivery, Handling.default)(_ =>
+                  IO.never[Settlement].onCancel(canceled.complete(()).void)
+                )
+              )
+              .start
+            _ <- IO.sleep(500.millis)
+            _ <- AmqpTestSupport.restartBroker
+            _ <- canceled.get.timeout(120.seconds)
+            _ <- running.join
+            again <- recovered(consumer, 1)
+            _ <- consumer.ackAll(again)
+          } yield assertEquals(again.map(_.envelope.message.payload), List("body"))
+      }
+    }
+  }
 }

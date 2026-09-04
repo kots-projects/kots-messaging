@@ -277,6 +277,11 @@ private final class JmsBroker[F[_]](
               republish(parked, envelope.message, envelope.attempt, None)
             ) *> ack
 
+          val lost: Option[F[Unit]] =
+
+            Some((F.sleep(100.millis) *> F.delay(failure.get.isDefined)).iterateUntil(identity).void)
+
+
           def extend(by: FiniteDuration): F[Unit] =
             F.raiseError(CapabilityUnsupported(Capability.LeaseExtension))
         }

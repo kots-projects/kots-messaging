@@ -182,6 +182,7 @@ object StubBroker {
                     calls = current.calls :+ Call.DeadLetter(taken.id),
                   ),
                 )
+              val lost: Option[F[Unit]] = None
               def extend(by: FiniteDuration): F[Unit] =
                 state.update(current =>
                   current.copy(
