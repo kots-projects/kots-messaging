@@ -34,3 +34,29 @@ final class AmqpMandatorySuite extends AmqpSuite {
     }
   }
 }
+
+final class AmqpCorrelatedReturnSuite extends AmqpSuite {
+
+  test("an unroutable publish fails its own effect while routable ones overlap it") {
+    val bound = queue("correlated")
+    val exchange = s"hx-${bound.name}"
+    val through = Destination.on(exchange, "unused").fold(error => throw error, identity)
+    AmqpTestSupport.broker().use { broker =>
+      for {
+        _ <- broker.admin.declare(bound)
+        _ <- AmqpTestSupport.bindHeaders(exchange, bound.name, Map("route" -> "yes"))
+        outcomes <- broker.producer(through).use { producer =>
+          (0 until 20).toList.parTraverse { n =>
+            val headers = if (n % 2 == 0) Map("route" -> "yes") else Map("route" -> "no")
+            producer.send(Message("body", headers, None)).attempt.map(n -> _)
+          }
+        }
+      } yield {
+        outcomes.foreach { case (n, outcome) =>
+          if (n % 2 == 0) assert(outcome.isRight, s"routable publish $n failed: $outcome")
+          else assert(outcome.left.exists(_.isInstanceOf[MqError.Refused]), s"unroutable publish $n: $outcome")
+        }
+      }
+    }
+  }
+}

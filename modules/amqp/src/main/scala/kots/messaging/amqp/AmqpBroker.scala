@@ -185,7 +185,7 @@ private final class AmqpBroker[F[_]](
   private final class Confirming(
     val channel: Channel,
     val guard: Mutex[F],
-    val returned: AtomicReference[Option[AmqpPublishFailed]],
+    val returned: java.util.concurrent.ConcurrentHashMap[String, AmqpPublishFailed],
     val pending: Ref[F, Map[Long, Deferred[F, Either[String, Unit]]]],
   ) {
 
@@ -206,7 +206,9 @@ private final class AmqpBroker[F[_]](
       _ <- Resource.eval(F.blocking(channel.confirmSelect()))
       dispatcher <- Dispatcher.parallel[F](await = false)
       guard <- Resource.eval(Mutex[F])
-      returned <- Resource.eval(F.delay(new AtomicReference[Option[AmqpPublishFailed]](None)))
+      returned <- Resource.eval(
+        F.delay(new java.util.concurrent.ConcurrentHashMap[String, AmqpPublishFailed]())
+      )
       pending <- Resource.eval(F.ref(Map.empty[Long, Deferred[F, Either[String, Unit]]]))
       publisher = new Confirming(channel, guard, returned, pending)
       _ <- Resource.eval(
@@ -236,7 +238,9 @@ private final class AmqpBroker[F[_]](
               properties: AMQP.BasicProperties,
               body: Array[Byte],
             ): Unit =
-              returned.set(Some(AmqpPublishFailed.returned(replyCode, replyText, routingKey)))
+              Option(properties.getMessageId).foreach(id =>
+                returned.put(id, AmqpPublishFailed.returned(replyCode, replyText, routingKey))
+              )
           })
         }
       )
@@ -537,11 +541,12 @@ private final class AmqpBroker[F[_]](
     )
   }
 
-  /** A return precedes its confirmation, so one read after it is enough. */
+  /** A return precedes the confirmation of its own publish; it is found by the publish id. */
   private def unroutable(
-    returned: AtomicReference[Option[AmqpPublishFailed]]
+    returned: java.util.concurrent.ConcurrentHashMap[String, AmqpPublishFailed],
+    id: String,
   ): F[Option[AmqpPublishFailed]] =
-    if (!settings.mandatory) F.pure(None) else F.delay(returned.get)
+    if (!settings.mandatory) F.pure(None) else F.delay(Option(returned.remove(id)))
 
   private def publish(
     publisher: Confirming,
@@ -575,7 +580,6 @@ private final class AmqpBroker[F[_]](
       val send: F[Deferred[F, Either[String, Unit]]] =
         F.deferred[Either[String, Unit]].flatTap { confirmation =>
           for {
-            _ <- F.delay(publisher.returned.set(None))
             sequence <- F.blocking(publisher.channel.getNextPublishSeqNo)
             _ <- publisher.pending.update(_ + (sequence -> confirmation))
             _ <- F.blocking(
@@ -593,7 +597,7 @@ private final class AmqpBroker[F[_]](
               AmqpPublishFailed.Refused(s"the broker is blocking publishes: $reason")
             )
           )
-          confirmation <- if (settings.mandatory) send else publisher.guard.lock.surround(send)
+          confirmation <- publisher.guard.lock.surround(send)
           outcome <- F.timeoutTo(
             confirmation.get,
             settings.confirmTimeout,
@@ -603,15 +607,12 @@ private final class AmqpBroker[F[_]](
             reason => F.raiseError[Unit](AmqpPublishFailed.NotConfirmed(reason)),
             _ => F.unit,
           )
-          failure <- unroutable(publisher.returned)
+          failure <- unroutable(publisher.returned, id)
           _ <- failure.traverse_(F.raiseError[Unit](_))
         } yield MessageId(id)
 
-      val attempted =
-        if (settings.mandatory) publisher.guard.lock.surround(awaited) else awaited
-
       F.timeoutTo(
-        attempted,
+        awaited,
         settings.confirmTimeout * 2,
         F.raiseError[MessageId](
           AmqpPublishFailed.NotConfirmed("the broker did not take the publish in time")
