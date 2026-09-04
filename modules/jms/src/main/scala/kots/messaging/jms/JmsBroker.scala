@@ -18,7 +18,7 @@ import kots.messaging._
 
 import java.nio.charset.StandardCharsets.UTF_8
 
-import scala.concurrent.duration.FiniteDuration
+import scala.concurrent.duration._
 
 /** Jakarta Messaging adapter; one session per producer and per consumer. */
 object JmsBroker {
@@ -298,7 +298,7 @@ private final class JmsBroker[F[_]](
         .flatMap(Destination.parse(_).toOption),
       priority = Some(message.getJMSPriority),
       persistent = message.getJMSDeliveryMode == DeliveryMode.PERSISTENT,
-      expiry = None,
+      expiry = Option(message.getJMSExpiration).filter(_ > 0L).map(at => (at - System.currentTimeMillis).max(1L).millis),
     )
     Envelope(
       MessageId(message.getJMSMessageID),
