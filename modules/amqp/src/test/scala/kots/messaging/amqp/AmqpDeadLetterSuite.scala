@@ -133,3 +133,33 @@ final class AmqpBackoffSuite extends AmqpSuite {
     }
   }
 }
+
+final class AmqpBrokerRetrySuite extends AmqpSuite {
+
+  test("a retry loop through the dead-letter exchange leaves the message as it was") {
+    val main = queue("loop-main")
+    val retry = Names.destination(s"${main.name}.retry")
+    val loop = AmqpTestSupport.settingsWithoutBackoff.withMaxAttempts(5)
+    AmqpTestSupport.broker(AmqpSettings.local(AmqpTestSupport.uri).withBrokerRetry(true)).use { broker =>
+      for {
+        _ <- AmqpTestSupport.retryLoop(main.name, retry.name, 1000)
+        outcome <- (broker.consumer(main, loop), broker.producer(main)).tupled.use { case (consumer, producer) =>
+          for {
+            sent <- producer.send(Message.of("again"))
+            first <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
+            _ <- first.traverse_(_.reject)
+            second <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
+            _ <- second.traverse_(_.ack)
+          } yield (sent, first, second)
+        }
+        _ <- broker.admin.delete(retry)
+      } yield {
+        val (sent, first, second) = outcome
+        assertEquals(first.map(_.envelope.attempt), Some(1))
+        assertEquals(second.map(_.envelope.attempt), Some(2))
+        assertEquals(second.map(_.envelope.id), Some(sent))
+        assertEquals(second.map(_.envelope.message.payload), Some("again"))
+      }
+    }
+  }
+}

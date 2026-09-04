@@ -92,6 +92,17 @@ object AmqpBroker {
 
   /** The id the message carries, else one derived from its content so a redelivery keeps it. */
   /** The tag a single multiple ack may name: no other held delivery lies at or below it. */
+  /** How often the broker dead-lettered the message for a rejection, from its own x-death record. */
+  private[amqp] def deathCount(headers: Option[java.util.Map[String, AnyRef]]): Int =
+    headers
+      .flatMap(table => Option(table.get("x-death")))
+      .collect { case entries: java.util.List[_] => entries.asScala.toList }
+      .getOrElse(Nil)
+      .collect { case entry: java.util.Map[_, _] => entry.asInstanceOf[java.util.Map[String, AnyRef]] }
+      .filter(entry => Option(entry.get("reason")).exists(_.toString == "rejected"))
+      .map(entry => Option(entry.get("count")).collect { case count: java.lang.Number => count.intValue }.getOrElse(0))
+      .sum
+
   private[amqp] def toWire(header: Header): AnyRef =
     header match {
       case Header.Text(value)    => value
@@ -573,6 +584,10 @@ private final class AmqpBroker[F[_]](
 
           val reject: F[Unit] =
             if (envelope.attempt >= consumerSettings.maxAttempts) park
+            else if (settings.brokerRetry)
+              guard.lock.surround(
+                F.blocking(channel.basicReject(tag, false)) *> inflight.update(_ - tag)
+              )
             else
               for {
                 sample <- entropy.nextDouble
@@ -612,7 +627,10 @@ private final class AmqpBroker[F[_]](
       )
     val headers = read.map { case (name, header) => name -> header.printed }
     val typedRead = read.filter { case (_, header) => !header.isInstanceOf[Header.Text] }
-    val attempt = headers.get(attemptHeader).flatMap(_.toIntOption).getOrElse(1)
+    val own = headers.get(attemptHeader).flatMap(_.toIntOption).getOrElse(1)
+    val counted =
+      if (settings.brokerRetry) deathCount(Option(pushed.properties.getHeaders)) else 0
+    val attempt = own + counted
     val id = identityOf(Option(pushed.properties.getMessageId), pushed.body, headers)
     val carried = MessageProperties(
       contentType = Option(pushed.properties.getContentType),

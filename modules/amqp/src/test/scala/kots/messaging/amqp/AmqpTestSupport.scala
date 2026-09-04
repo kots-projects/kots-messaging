@@ -66,6 +66,29 @@ object AmqpTestSupport {
       factory.newConnection().close()
     }.handleErrorWith(_ => IO.sleep(scala.concurrent.duration.DurationInt(500).millis) *> accepting)
 
+  /** A queue whose rejections dead-letter to a TTL queue that dead-letters back, as an operator would set it up. */
+  def retryLoop(main: String, retry: String, ttlMillis: Int): IO[Unit] =
+    IO.blocking {
+      val factory = new com.rabbitmq.client.ConnectionFactory()
+      factory.setUri(uri)
+      val connection = factory.newConnection()
+      try {
+        val channel = connection.createChannel()
+        try {
+          val back = new java.util.HashMap[String, AnyRef]()
+          back.put("x-dead-letter-exchange", "")
+          back.put("x-dead-letter-routing-key", main)
+          back.put("x-message-ttl", Integer.valueOf(ttlMillis))
+          channel.queueDeclare(retry, true, false, false, back)
+          val forward = new java.util.HashMap[String, AnyRef]()
+          forward.put("x-dead-letter-exchange", "")
+          forward.put("x-dead-letter-routing-key", retry)
+          channel.queueDeclare(main, true, false, false, forward)
+          ()
+        } finally channel.close()
+      } finally connection.close()
+    }
+
   val settingsWithoutBackoff: ConsumerSettings =
     ConsumerSettings.default.withBackoff(Backoff.none)
 }
