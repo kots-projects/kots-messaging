@@ -68,7 +68,24 @@ object JmsBroker {
         )
     }
 
+  /** Why a mode cannot settle one delivery at a time, when it cannot. */
+  private[jms] def refusal(settings: JmsSettings): Option[MqError.Unsupported] =
+    Option.when(settings.acknowledgeMode == Session.CLIENT_ACKNOWLEDGE && !settings.cumulativeAcknowledge)(
+      MqError.Unsupported(
+        "CLIENT_ACKNOWLEDGE settles every earlier delivery; choose a provider individual mode or allow it"
+      )
+    )
+
   def bytes[F[_]](
+    factory: ConnectionFactory,
+    settings: JmsSettings,
+    entropy: Entropy[F],
+  )(implicit F: Async[F]): Resource[F, Broker[F, Array[Byte]]] =
+    refusal(settings).fold(connect(factory, settings, entropy))(error =>
+      Resource.raiseError[F, Broker[F, Array[Byte]], Throwable](error)
+    )
+
+  private def connect[F[_]](
     factory: ConnectionFactory,
     settings: JmsSettings,
     entropy: Entropy[F],

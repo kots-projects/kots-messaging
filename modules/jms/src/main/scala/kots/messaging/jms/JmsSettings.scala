@@ -10,7 +10,10 @@ final case class JmsSettings(
   receiveTimeout: FiniteDuration,
   prioritySupported: Boolean,
   delaySupported: Boolean,
+  cumulativeAcknowledge: Boolean = false,
 ) {
+  /** Accepts the standard mode whose acknowledge settles every delivery received before it. */
+  def withCumulativeAcknowledge(allowed: Boolean): JmsSettings = copy(cumulativeAcknowledge = allowed)
   def withDelaySupported(supported: Boolean): JmsSettings = copy(delaySupported = supported)
   def withAcknowledgeMode(mode: Int): JmsSettings = copy(acknowledgeMode = mode)
   def withReceiveTimeout(timeout: FiniteDuration): JmsSettings = copy(receiveTimeout = timeout)
