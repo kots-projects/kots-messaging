@@ -329,6 +329,7 @@ private final class AmqpBroker[F[_]](
       inflight <- Resource.eval(F.ref(Set.empty[Long]))
       receiving <- Resource.eval(Mutex[F])
       arrivals <- Resource.eval(Queue.bounded[F, Pushed](consumerSettings.prefetch max 1))
+      cancelled <- Resource.eval(F.delay(new java.util.concurrent.atomic.AtomicBoolean(false)))
       dispatcher <- Dispatcher.sequential[F](await = false)
       _ <- Resource.make(
         F.blocking(
@@ -336,6 +337,9 @@ private final class AmqpBroker[F[_]](
             destination.name,
             false,
             new DefaultConsumer(channel) {
+
+              /** The broker ended the subscription, for instance by deleting the queue. */
+              override def handleCancel(consumerTag: String): Unit = cancelled.set(true)
 
               /** A delivery arriving as this consumer closes is left unsettled
                 * for the broker to send again, rather than raised out of a
@@ -419,7 +423,7 @@ private final class AmqpBroker[F[_]](
           ).flatMap {
             case Some(pushed) => fetch(room, taken :+ pushed)
             case None =>
-              F.blocking(channel.isOpen)
+              F.blocking(channel.isOpen && !cancelled.get)
                 .ifM(F.pure(taken), F.raiseError(AmqpChannelClosed(destination.name)))
           }
         else

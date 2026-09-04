@@ -31,6 +31,18 @@ final class AmqpErrorPathSuite extends AmqpSuite {
     }
   }
 
+  test("deleting a queue under a live consumer makes the consumer fail with a closed error") {
+    val doomed = queue("deleted-under")
+    AmqpTestSupport.broker().use { broker =>
+      broker.consumer(doomed, AmqpTestSupport.settingsWithoutBackoff).use { consumer =>
+        for {
+          _ <- broker.admin.delete(doomed)
+          result <- CapabilityChecks.failsWithin(consumer, 30.seconds)
+        } yield assert(result.exists(_.isInstanceOf[MqError.Closed]), result.toString)
+      }
+    }
+  }
+
   test("settling twice raises a refusal and the channel survives") {
     val source = queue("settle-twice")
     AmqpTestSupport.broker().use { broker =>
