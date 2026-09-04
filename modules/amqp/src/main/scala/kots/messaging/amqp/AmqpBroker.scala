@@ -73,6 +73,10 @@ object AmqpBroker {
   }
 
   /** The id the message carries, else one derived from its content so a redelivery keeps it. */
+  /** The tag a single multiple ack may name: no other held delivery lies at or below it. */
+  private[amqp] def multipleAckPoint(batch: Set[Long], held: Set[Long]): Option[Long] =
+    Option.when(batch.nonEmpty && held.filter(_ <= batch.max).subsetOf(batch))(batch.max)
+
   private[amqp] def identityOf(
     carried: Option[String],
     body: Array[Byte],
@@ -368,11 +372,32 @@ private final class AmqpBroker[F[_]](
           room = math.max(0, math.min(max, consumerSettings.prefetch - held.size))
           taken <- fetch(room, Nil)
           _ <- inflight.update(_ ++ taken.map(_.tag))
-        } yield taken.map(delivered)
+        } yield taken.map(pushed => new Held(pushed): Delivery[F, Array[Byte]])
         )
 
-      def ackAll(deliveries: List[Delivery[F, Array[Byte]]]): F[Unit] =
-        deliveries.traverse_(_.ack)
+      def ackAll(deliveries: List[Delivery[F, Array[Byte]]]): F[Unit] = {
+        val (mine, others) = deliveries.partitionMap {
+          case delivery: Held @unchecked => Left(delivery.tag)
+          case other                     => Right(other)
+        }
+        acknowledgeTogether(mine) *> others.traverse_(_.ack)
+      }
+
+      private def acknowledgeTogether(tags: List[Long]): F[Unit] =
+        if (tags.isEmpty) F.unit
+        else
+          guard.lock.surround(
+            inflight.get.flatMap { held =>
+              multipleAckPoint(tags.toSet, held) match {
+                case Some(highest) =>
+                  F.blocking(channel.basicAck(highest, true)) *> inflight.update(_ -- tags)
+                case None =>
+                  tags.traverse_(tag =>
+                    F.blocking(channel.basicAck(tag, false)) *> inflight.update(_ - tag)
+                  )
+              }
+            }
+          )
 
       def rejectAll(deliveries: List[Delivery[F, Array[Byte]]]): F[Unit] =
         deliveries.traverse_(_.reject)
@@ -403,10 +428,9 @@ private final class AmqpBroker[F[_]](
             case None => F.pure(taken)
           }
 
-      private def delivered(pushed: Pushed): Delivery[F, Array[Byte]] =
-        new Delivery[F, Array[Byte]] {
+      private final class Held(pushed: Pushed) extends Delivery[F, Array[Byte]] {
 
-          private val tag: Long = pushed.tag
+          val tag: Long = pushed.tag
 
           val envelope: Envelope[Array[Byte]] = envelopeOf(pushed)
 
