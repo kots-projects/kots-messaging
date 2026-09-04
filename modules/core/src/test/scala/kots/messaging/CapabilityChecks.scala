@@ -20,6 +20,29 @@ object CapabilityChecks {
     poll.timeoutTo(timeout, IO.pure(None))
   }
 
+  /** The delivery that shows up inside the window, if any; it polls rather than sleeps. */
+  def noneWithin(
+    consumer: Consumer[IO, String],
+    window: FiniteDuration,
+  ): IO[Option[Delivery[IO, String]]] = {
+    lazy val poll: IO[Option[Delivery[IO, String]]] =
+      consumer.receive.flatMap {
+        case Some(delivery) => IO.pure(Some(delivery))
+        case None           => IO.sleep(50.millis) *> poll
+      }
+    poll.timeoutTo(window, IO.pure(None))
+  }
+
+  /** Whether nothing is deliverable before the deadline; a delivery seen on the way is put back. */
+  def vanishesWithin(consumer: Consumer[IO, String], deadline: FiniteDuration): IO[Boolean] = {
+    lazy val poll: IO[Boolean] =
+      consumer.receive.flatMap {
+        case None           => IO.pure(true)
+        case Some(delivery) => delivery.release *> IO.sleep(100.millis) *> poll
+      }
+    poll.timeoutTo(deadline, IO.pure(false))
+  }
+
   def batchWithin(
     consumer: Consumer[IO, String],
     size: Int,
@@ -68,8 +91,7 @@ object CapabilityChecks {
       first <- receiveWithin(consumer, 10.seconds)
       _ <- require(first.nonEmpty, "nothing to hold")
       _ <- first.traverse_(_.extend(30.seconds))
-      _ <- IO.sleep(3.seconds)
-      again <- consumer.receive
+      again <- noneWithin(consumer, 3.seconds)
       _ <- require(again.isEmpty, "an extended lease was redelivered anyway")
       _ <- first.traverse_(_.ack)
     } yield ()
