@@ -107,3 +107,29 @@ final class AmqpExchangeSuite extends AmqpSuite {
     }
   }
 }
+
+final class AmqpBackoffSuite extends AmqpSuite {
+
+  test("a rejection returns at once and the message is due again after the backoff") {
+    val source = queue("backoff")
+    val spaced = ConsumerSettings.default.withBackoff(Backoff(2.seconds, 1.0, 2.seconds, 0.0))
+    AmqpTestSupport.broker().use { broker =>
+      (broker.consumer(source, spaced), broker.producer(source)).tupled.use { case (consumer, producer) =>
+        for {
+          _ <- producer.send(Message.of("body"))
+          first <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
+          started <- cats.effect.IO.monotonic
+          _ <- first.traverse_(_.reject)
+          returned <- cats.effect.IO.monotonic
+          early <- CapabilityChecks.noneWithin(consumer, 500.millis)
+          later <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
+          _ <- later.traverse_(_.ack)
+        } yield {
+          assert(returned - started < 1.second, s"the rejection held the caller for ${returned - started}")
+          assertEquals(early.map(_.envelope.message.payload), None)
+          assertEquals(later.map(_.envelope.attempt), Some(2))
+        }
+      }
+    }
+  }
+}

@@ -1,5 +1,6 @@
 package kots.messaging.kafka
 
+import cats.effect.IO
 import cats.syntax.all._
 import kots.messaging._
 import munit.CatsEffectSuite
@@ -54,6 +55,34 @@ final class KafkaDeadLetterSuite extends CatsEffectSuite {
           assertEquals(first.map(_.envelope.attempt), Some(1))
           assertEquals(second.map(_.envelope.attempt), Some(2))
           assertEquals(second.map(_.envelope.message.payload), Some("body"))
+        }
+      }
+    }
+  }
+}
+
+final class KafkaBackoffSuite extends CatsEffectSuite {
+
+  override def munitIOTimeout: Duration = 120.seconds
+
+  test("a rejection returns at once and the message is due again after the backoff") {
+    val source = KafkaTestSupport.topic("backoff")
+    val spaced = ConsumerSettings.default.withBackoff(Backoff(2.seconds, 1.0, 2.seconds, 0.0))
+    KafkaTestSupport.broker("backoff").use { broker =>
+      (broker.consumer(source, spaced), broker.producer(source)).tupled.use { case (consumer, producer) =>
+        for {
+          _ <- producer.send(Message.of("body"))
+          first <- CapabilityChecks.receiveWithin(consumer, 60.seconds)
+          started <- IO.monotonic
+          _ <- first.traverse_(_.reject)
+          returned <- IO.monotonic
+          early <- CapabilityChecks.noneWithin(consumer, 500.millis)
+          later <- CapabilityChecks.receiveWithin(consumer, 60.seconds)
+          _ <- later.traverse_(_.ack)
+        } yield {
+          assert(returned - started < 1.second, s"the rejection held the caller for ${returned - started}")
+          assertEquals(early.map(_.envelope.message.payload), None)
+          assertEquals(later.map(_.envelope.attempt), Some(2))
         }
       }
     }
