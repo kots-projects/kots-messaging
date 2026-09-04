@@ -50,6 +50,22 @@ object AmqpTestSupport {
       } finally connection.close()
     }
 
+  val container: String = sys.env.getOrElse("AMQP_CONTAINER", "kots-messaging-rabbitmq-1")
+
+  /** Restarts the broker and returns once it accepts connections again. */
+  def restartBroker: IO[Unit] =
+    IO.blocking {
+      val code = sys.process.Process(Seq("docker", "restart", container)).!
+      require(code == 0, s"the broker did not restart ($code)")
+    } *> accepting
+
+  private def accepting: IO[Unit] =
+    IO.blocking {
+      val factory = new com.rabbitmq.client.ConnectionFactory()
+      factory.setUri(uri)
+      factory.newConnection().close()
+    }.handleErrorWith(_ => IO.sleep(scala.concurrent.duration.DurationInt(500).millis) *> accepting)
+
   val settingsWithoutBackoff: ConsumerSettings =
     ConsumerSettings.default.withBackoff(Backoff.none)
 }

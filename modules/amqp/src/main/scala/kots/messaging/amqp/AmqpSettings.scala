@@ -62,5 +62,9 @@ object AmqpPublishFailed {
 }
 
 /** Raised when a consumer is used after its channel has closed. */
+/** Raised when a delivery from before a broker recovery is settled after it. */
+final case class AmqpDeliveryStale(destination: String)
+  extends RuntimeException(s"a delivery of $destination predates the last broker recovery")
+
 final case class AmqpChannelClosed(destination: String)
   extends RuntimeException(s"the channel serving $destination is closed")

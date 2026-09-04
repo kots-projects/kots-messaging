@@ -34,6 +34,7 @@ object AmqpBroker {
     redelivered: Boolean,
     properties: AMQP.BasicProperties,
     body: Array[Byte],
+    generation: Long,
   )
 
   def bytes[F[_]](settings: AmqpSettings, entropy: Entropy[F])(implicit
@@ -97,6 +98,7 @@ object AmqpBroker {
   private[amqp] val classification: PartialFunction[Throwable, MqError] = {
     case error: AmqpPublishFailed => MqError.Refused(error.getMessage, Some(error))
     case error: AmqpChannelClosed => MqError.Closed(error.getMessage, Some(error))
+    case error: AmqpDeliveryStale => MqError.Closed(error.getMessage, Some(error))
     case error: com.rabbitmq.client.AlreadyClosedException => MqError.Closed(error.getMessage, Some(error))
     case error: ShutdownSignalException => MqError.Closed(error.getMessage, Some(error))
     case error: com.rabbitmq.client.AuthenticationFailureException => MqError.Refused(error.getMessage, Some(error))
@@ -330,7 +332,19 @@ private final class AmqpBroker[F[_]](
         )
       )
       routed <- Resource.eval(declareConsumed(destination, consumerSettings))
+      generation <- Resource.eval(F.delay(new java.util.concurrent.atomic.AtomicLong(0L)))
+      _ <- Resource.eval(
+        F.delay(
+          channel.addShutdownListener(new com.rabbitmq.client.ShutdownListener {
+            def shutdownCompleted(cause: ShutdownSignalException): Unit = {
+              generation.incrementAndGet()
+              ()
+            }
+          })
+        )
+      )
       inflight <- Resource.eval(F.ref(Set.empty[Long]))
+      lastGeneration <- Resource.eval(F.delay(generation.get).flatMap(F.ref))
       receiving <- Resource.eval(Mutex[F])
       arrivals <- Resource.eval(Queue.bounded[F, Pushed](consumerSettings.prefetch max 1))
       cancelled <- Resource.eval(F.delay(new java.util.concurrent.atomic.AtomicBoolean(false)))
@@ -357,7 +371,13 @@ private final class AmqpBroker[F[_]](
                 try
                   dispatcher.unsafeRunAndForget(
                     arrivals.offer(
-                      Pushed(envelope.getDeliveryTag, envelope.isRedeliver, properties, body)
+                      Pushed(
+                        envelope.getDeliveryTag,
+                        envelope.isRedeliver,
+                        properties,
+                        body,
+                        generation.get,
+                      )
                     )
                   )
                 catch {
@@ -376,19 +396,25 @@ private final class AmqpBroker[F[_]](
       def receiveBatch(max: Int): F[List[Delivery[F, Array[Byte]]]] =
         receiving.lock.surround(
           for {
+          now <- F.delay(generation.get)
+          last <- lastGeneration.getAndSet(now)
+          _ <- inflight.set(Set.empty).whenA(last != now)
           held <- inflight.get
           room = math.max(0, math.min(max, consumerSettings.prefetch - held.size))
           taken <- fetch(room, Nil)
           _ <- inflight.update(_ ++ taken.map(_.tag))
-        } yield taken.map(pushed => new Held(pushed): Delivery[F, Array[Byte]])
+        } yield taken.map(pushed => new Valid(new Held(pushed)): Delivery[F, Array[Byte]])
         )
 
       def ackAll(deliveries: List[Delivery[F, Array[Byte]]]): F[Unit] = {
         val (mine, others) = deliveries.partitionMap {
-          case delivery: Held @unchecked => Left(delivery.tag)
-          case other                     => Right(other)
+          case delivery: Valid @unchecked => Left(delivery)
+          case other                      => Right(other)
         }
-        acknowledgeTogether(mine) *> others.traverse_(_.ack)
+        F.delay(generation.get).flatMap { now =>
+          if (mine.exists(_.born != now)) F.raiseError[Unit](AmqpDeliveryStale(destination.name))
+          else acknowledgeTogether(mine.map(_.tag))
+        } *> others.traverse_(_.ack)
       }
 
       private def acknowledgeTogether(tags: List[Long]): F[Unit] =
@@ -425,6 +451,7 @@ private final class AmqpBroker[F[_]](
             settings.receiveTimeout,
             F.pure(Option.empty[Pushed]),
           ).flatMap {
+            case Some(pushed) if pushed.generation != generation.get => fetch(room, taken)
             case Some(pushed) => fetch(room, taken :+ pushed)
             case None =>
               F.blocking(channel.isOpen && !cancelled.get)
@@ -432,6 +459,7 @@ private final class AmqpBroker[F[_]](
           }
         else
           arrivals.tryTake.flatMap {
+            case Some(pushed) if pushed.generation != generation.get => fetch(room, taken)
             case Some(pushed) => fetch(room, taken :+ pushed)
             case None => F.pure(taken)
           }
@@ -459,9 +487,28 @@ private final class AmqpBroker[F[_]](
         guard.lock.surround(holdingDeclared) *>
           publish(publisher, "", holding, message, attempt, Some(delay.toMillis.max(0L).toString)).void
 
+      private final class Valid(held: Held)
+        extends Delivery.Delegating[F, Array[Byte], Array[Byte]](held) {
+        val envelope: Envelope[Array[Byte]] = held.envelope
+        val tag: Long = held.tag
+        val born: Long = held.born
+
+        private def current[A](settle: F[A]): F[A] =
+          F.delay(generation.get).flatMap { now =>
+            if (now == born) settle else F.raiseError[A](AmqpDeliveryStale(destination.name))
+          }
+
+        override def ack: F[Unit] = current(held.ack)
+        override def reject: F[Unit] = current(held.reject)
+        override def release: F[Unit] = current(held.release)
+        override def deadLetter: F[Unit] = current(held.deadLetter)
+      }
+
       private final class Held(pushed: Pushed) extends Delivery[F, Array[Byte]] {
 
           val tag: Long = pushed.tag
+
+          val born: Long = pushed.generation
 
           val envelope: Envelope[Array[Byte]] = envelopeOf(pushed)
 
