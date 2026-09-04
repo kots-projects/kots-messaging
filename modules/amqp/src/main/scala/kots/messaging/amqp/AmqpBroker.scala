@@ -42,8 +42,23 @@ object AmqpBroker {
   ): Resource[F, Broker[F, Array[Byte]]] =
     for {
       blocked <- Resource.eval(F.delay(new AtomicReference[Option[String]](None)))
+      recoveries <- Resource.eval(F.delay(new AtomicReference[RecoveryWindow](RecoveryWindow.empty)))
       connection <- Resource.make(connect[F](settings).adaptError { case error => told(error) })(open =>
         F.blocking(open.close())
+      )
+      _ <- Resource.eval(
+        F.delay(connection match {
+          case recoverable: com.rabbitmq.client.Recoverable =>
+            recoverable.addRecoveryListener(new com.rabbitmq.client.RecoveryListener {
+              def handleRecovery(recovered: com.rabbitmq.client.Recoverable): Unit = ()
+              def handleRecoveryStarted(started: com.rabbitmq.client.Recoverable): Unit = {
+                val at = scala.concurrent.duration.Duration.fromNanos(System.nanoTime())
+                recoveries.updateAndGet(_.record(at))
+                ()
+              }
+            })
+          case _ => ()
+        })
       )
       _ <- Resource.eval(
         F.blocking(
@@ -53,7 +68,9 @@ object AmqpBroker {
           })
         )
       )
-    } yield Classified.broker[F, Array[Byte]](new AmqpBroker[F](connection, settings, entropy, blocked))(told)
+    } yield Classified.broker[F, Array[Byte]](
+      new AmqpBroker[F](connection, settings, entropy, blocked, recoveries)
+    )(told)
 
   /** Tries each endpoint in order; the first that answers is the one used. */
   private def connect[F[_]](settings: AmqpSettings)(implicit F: Async[F]): F[Connection] = {
@@ -132,6 +149,7 @@ private final class AmqpBroker[F[_]](
   settings: AmqpSettings,
   entropy: Entropy[F],
   blockedState: AtomicReference[Option[String]],
+  recoveries: AtomicReference[RecoveryWindow],
 )(implicit F: Async[F])
   extends Broker[F, Array[Byte]] {
 
@@ -149,6 +167,9 @@ private final class AmqpBroker[F[_]](
 
   val events: BrokerEvents[F] = new BrokerEvents[F] {
     val blocked: F[Option[String]] = F.delay(blockedState.get)
+    val recovering: F[Option[String]] = F.delay(
+      recoveries.get.report(scala.concurrent.duration.Duration.fromNanos(System.nanoTime()), settings.recoveryWindow)
+    )
   }
 
   private def typed(arguments: Map[String, AnyRef]): Map[String, AnyRef] =
