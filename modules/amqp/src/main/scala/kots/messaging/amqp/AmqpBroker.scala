@@ -70,6 +70,24 @@ object AmqpBroker {
     attempt(settings.uris, None)
   }
 
+  /** The id the message carries, else one derived from its content so a redelivery keeps it. */
+  private[amqp] def identityOf(
+    carried: Option[String],
+    body: Array[Byte],
+    headers: Map[String, String],
+  ): String =
+    carried.getOrElse {
+      val digest = java.security.MessageDigest.getInstance("SHA-256")
+      digest.update(body)
+      headers.removed(attemptHeader).toList.sorted.foreach { case (name, value) =>
+        digest.update(0.toByte)
+        digest.update(name.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+        digest.update(0.toByte)
+        digest.update(value.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+      }
+      "h" + digest.digest().map(byte => f"${byte & 0xff}%02x").mkString
+    }
+
   private[amqp] val classification: PartialFunction[Throwable, MqError] = {
     case error: AmqpPublishFailed => MqError.Refused(error.getMessage, Some(error))
     case error: AmqpChannelClosed => MqError.Closed(error.getMessage, Some(error))
@@ -436,7 +454,7 @@ private final class AmqpBroker[F[_]](
           .toMap
       )
     val attempt = headers.get(attemptHeader).flatMap(_.toIntOption).getOrElse(1)
-    val id = Option(pushed.properties.getMessageId).getOrElse(pushed.tag.toString)
+    val id = identityOf(Option(pushed.properties.getMessageId), pushed.body, headers)
     val carried = MessageProperties(
       contentType = Option(pushed.properties.getContentType),
       contentEncoding = Option(pushed.properties.getContentEncoding),
