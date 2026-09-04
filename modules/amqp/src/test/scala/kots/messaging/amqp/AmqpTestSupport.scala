@@ -15,6 +15,22 @@ object AmqpTestSupport {
 
   def queue(name: String): Destination = Names.destination(s"$name-$nonce")
 
+  /** Declares a direct exchange that goes away with its last binding, and binds a queue to it. */
+  def bind(exchange: String, routingKey: String, queue: String): IO[Unit] =
+    IO.blocking {
+      val factory = new com.rabbitmq.client.ConnectionFactory()
+      factory.setUri(uri)
+      val connection = factory.newConnection()
+      try {
+        val channel = connection.createChannel()
+        try {
+          channel.exchangeDeclare(exchange, "direct", false, true, null)
+          channel.queueBind(queue, exchange, routingKey)
+          ()
+        } finally channel.close()
+      } finally connection.close()
+    }
+
   val settingsWithoutBackoff: ConsumerSettings =
     ConsumerSettings.default.withBackoff(Backoff.none)
 }

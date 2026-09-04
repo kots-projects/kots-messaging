@@ -241,7 +241,7 @@ private final class AmqpBroker[F[_]](
     } yield new Producer[F, Array[Byte]] {
 
       def send(message: Message[Array[Byte]]): F[MessageId] =
-        publish(publisher, destination.name, message, 1, None)
+        publish(publisher, destination.exchange.getOrElse(""), destination.name, message, 1, None)
 
       def sendBatch(
         messages: List[Message[Array[Byte]]]
@@ -268,7 +268,7 @@ private final class AmqpBroker[F[_]](
             .void
             .unlessA(known.contains(holding))
           _ <- declared.update(_ + holding)
-          id <- publish(publisher, holding, message, 1, Some(delay.toMillis.max(0L).toString))
+          id <- publish(publisher, "", holding, message, 1, Some(delay.toMillis.max(0L).toString))
         } yield id
       }
     }
@@ -417,7 +417,7 @@ private final class AmqpBroker[F[_]](
               )
             else
               consumerSettings.deadLetter.traverse_(parked =>
-                publish(publisher, parked.name, envelope.message, envelope.attempt, None)
+                publish(publisher, "", parked.name, envelope.message, envelope.attempt, None)
               ) *> guard.lock.surround(
                 F.blocking(channel.basicAck(tag, false)) *> inflight.update(_ - tag)
               )
@@ -428,7 +428,7 @@ private final class AmqpBroker[F[_]](
               for {
                 sample <- entropy.nextDouble
                 _ <- F.sleep(consumerSettings.backoff.delay(envelope.attempt, sample))
-                _ <- publish(publisher, destination.name, envelope.message, envelope.attempt + 1, None)
+                _ <- publish(publisher, "", destination.name, envelope.message, envelope.attempt + 1, None)
                 _ <- guard.lock.surround(
                   F.blocking(channel.basicAck(tag, false)) *> inflight.update(_ - tag)
                 )
@@ -486,6 +486,7 @@ private final class AmqpBroker[F[_]](
 
   private def publish(
     publisher: Confirming,
+    exchange: String,
     routingKey: String,
     message: Message[Array[Byte]],
     attempt: Int,
@@ -520,7 +521,7 @@ private final class AmqpBroker[F[_]](
             _ <- publisher.pending.update(_ + (sequence -> confirmation))
             _ <- F.blocking(
               publisher.channel
-                .basicPublish("", routingKey, settings.mandatory, properties, message.payload)
+                .basicPublish(exchange, routingKey, settings.mandatory, properties, message.payload)
             )
           } yield ()
         }
