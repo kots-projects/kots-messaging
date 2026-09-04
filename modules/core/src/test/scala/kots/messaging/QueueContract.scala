@@ -170,6 +170,42 @@ abstract class QueueContract extends CatsEffectSuite {
     }
   }
 
+  test("a released or dead-lettered message keeps its expiry where expiry is declared") {
+    whenDeclared(Capability.Expiry) { b =>
+      val released = fresh
+      val source = fresh
+      val parked = fresh
+      val spent = settings.withDeadLetter(parked)
+      val fleeting =
+        Message.of("fleeting").withProperties(MessageProperties.default.withExpiry(2.seconds))
+      for {
+        _ <- declared(b, released)
+        _ <- declared(b, source)
+        _ <- declared(b, parked)
+        releasedGone <- b.consumer(released, settings).use { consumer =>
+          for {
+            _ <- b.producer(released).use(_.send(fleeting))
+            first <- CapabilityChecks.receiveWithin(consumer, 10.seconds)
+            _ <- first.traverse_(_.release)
+            gone <- CapabilityChecks.vanishesWithin(consumer, 15.seconds)
+          } yield gone
+        }
+        parkedGone <- (b.consumer(source, spent), b.consumer(parked, settings)).tupled.use {
+          case (consumer, dead) =>
+            for {
+              _ <- b.producer(source).use(_.send(fleeting))
+              first <- CapabilityChecks.receiveWithin(consumer, 10.seconds)
+              _ <- first.traverse_(_.deadLetter)
+              gone <- CapabilityChecks.vanishesWithin(dead, 15.seconds)
+            } yield gone
+        }
+      } yield {
+        assert(releasedGone, "a released message outlived its expiry")
+        assert(parkedGone, "a dead-lettered message outlived its expiry")
+      }
+    }
+  }
+
   test("a received delivery starts at its first attempt") {
     withEndpoints { (producer, consumer) =>
       for {
