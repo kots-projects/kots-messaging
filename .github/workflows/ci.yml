@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [core, mem, stream, interop, bench]
+        module: [core, mem, stream, interop, bench, sqs]
         scala: ["2.13.18", "3.3.8"]
     steps:
       - uses: actions/checkout@v4

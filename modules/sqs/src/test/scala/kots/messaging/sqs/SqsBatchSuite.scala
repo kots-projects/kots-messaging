@@ -31,7 +31,7 @@ final class SqsBatchSuite extends CatsEffectSuite {
 
   test("a batch the service refuses never reports a whole-batch success") {
     val destination = SqsTestSupport.queue("batch-mixed")
-    val oversized = Message.of("x" * (300 * 1024))
+    val oversized = Message.of("x" * (2 * 1024 * 1024))
     val messages = List(Message.of("ok"), oversized)
     SqsTestSupport.broker.use { broker =>
       broker.producer(destination).use { producer =>
