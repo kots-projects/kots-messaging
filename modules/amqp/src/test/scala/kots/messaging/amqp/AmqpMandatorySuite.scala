@@ -9,8 +9,6 @@ final class AmqpMandatorySuite extends AmqpSuite {
 
   private val settings = AmqpSettings.local(AmqpTestSupport.uri).withMandatory(true)
 
-  // The bound is against a sleep, not a round trip: a publish that polls for
-  // a return it already has spends half a second per message (R-38).
   test("a mandatory publish that routes does not wait for a return") {
     val destination = queue("mandatory-routed")
     val bodies = List.range(0, 20).map(index => Message.of(s"body-$index"))
