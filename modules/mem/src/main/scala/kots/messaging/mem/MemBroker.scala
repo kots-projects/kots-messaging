@@ -1,6 +1,7 @@
 package kots.messaging.mem
 
 import cats.effect.kernel.{Ref, Resource, Temporal}
+import cats.effect.syntax.all._
 import cats.syntax.all._
 import kots.messaging._
 
@@ -11,6 +12,14 @@ object MemBroker {
 
   def create[F[_], A](entropy: Entropy[F])(implicit F: Temporal[F]): F[Broker[F, A]] =
     F.ref(State.empty[A]).map(new MemBroker[F, A](_, entropy))
+
+  /** A broker that also returns expired leases every `every`, until release. */
+  def swept[F[_], A](entropy: Entropy[F], every: FiniteDuration)(implicit
+    F: Temporal[F],
+  ): Resource[F, Broker[F, A]] =
+    Resource.eval(F.ref(State.empty[A]).map(new MemBroker[F, A](_, entropy))).flatTap { broker =>
+      (F.sleep(every) *> broker.sweepNow).foreverM[Unit].background
+    }
 
   private[mem] final case class ConsumerId(value: Long)
 
@@ -284,6 +293,9 @@ private final class MemBroker[F[_], A](
 
     loop(pruned, capacity, Nil)
   }
+
+  private[mem] def sweepNow: F[Unit] =
+    (F.monotonic, entropy.nextDouble).flatMapN((now, sample) => state.update(sweep(_, now, sample)))
 
   private def sweep(current: State[A], now: FiniteDuration, sample: Double): State[A] = {
     val expired = current.leased.values.filter(_.expiresAt <= now).toList
