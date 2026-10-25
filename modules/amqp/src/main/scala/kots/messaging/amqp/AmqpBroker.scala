@@ -40,6 +40,12 @@ object AmqpBroker {
   def bytes[F[_]](settings: AmqpSettings, entropy: Entropy[F])(implicit
     F: Async[F],
   ): Resource[F, Broker[F, Array[Byte]]] =
+    bytes(settings, entropy, (_: Throwable) => F.unit)
+
+  /** The same, telling `failed` of a confirmation that could not be settled. */
+  def bytes[F[_]](settings: AmqpSettings, entropy: Entropy[F], failed: Throwable => F[Unit])(implicit
+    F: Async[F],
+  ): Resource[F, Broker[F, Array[Byte]]] =
     for {
       blocked <- Resource.eval(F.delay(new AtomicReference[Option[String]](None)))
       recoveries <- Resource.eval(F.delay(new AtomicReference[RecoveryWindow](RecoveryWindow.empty)))
@@ -69,8 +75,19 @@ object AmqpBroker {
         ),
       )
     } yield Classified.broker[F, Array[Byte]](
-      new AmqpBroker[F](connection, settings, entropy, blocked, recoveries),
+      new AmqpBroker[F](connection, settings, entropy, blocked, recoveries, failed),
     )(told)
+
+  /** A broker confirmation: its tag, whether it covers lower tags, the outcome. */
+  private[amqp] final case class Confirmation(tag: Long, multiple: Boolean, outcome: Either[String, Unit])
+
+  /** Settles confirmations in arrival order; a failure goes to `failed`. */
+  private[amqp] def drained[F[_]](
+    arrivals: Queue[F, Confirmation],
+    settle: Confirmation => F[Unit],
+    failed: Throwable => F[Unit],
+  )(implicit F: Async[F]): F[Unit] =
+    arrivals.take.flatMap(confirmation => settle(confirmation).handleErrorWith(failed)).foreverM[Unit]
 
   /** Tries each endpoint in order; the first that answers is the one used. */
   private def connect[F[_]](settings: AmqpSettings)(implicit F: Async[F]): F[Connection] = {
@@ -184,6 +201,7 @@ private final class AmqpBroker[F[_]](
   entropy: Entropy[F],
   blockedState: AtomicReference[Option[String]],
   recoveries: AtomicReference[RecoveryWindow],
+  failed: Throwable => F[Unit],
 )(implicit F: Async[F])
     extends Broker[F, Array[Byte]] {
 
@@ -263,27 +281,31 @@ private final class AmqpBroker[F[_]](
   private def confirming(channel: Channel): Resource[F, Confirming] =
     for {
       _ <- Resource.eval(F.blocking(channel.confirmSelect()))
-      dispatcher <- Dispatcher.parallel[F](await = false)
+      dispatcher <- Dispatcher.sequential[F](await = false)
+      confirmations <- Resource.eval(Queue.unbounded[F, AmqpBroker.Confirmation])
       guard <- Resource.eval(Mutex[F])
       returned <- Resource.eval(
         F.delay(new java.util.concurrent.ConcurrentHashMap[String, AmqpPublishFailed]()),
       )
       pending <- Resource.eval(F.ref(Map.empty[Long, Deferred[F, Either[String, Unit]]]))
       publisher = new Confirming(channel, guard, returned, pending)
+      _ <- F.background(
+        AmqpBroker.drained[F](confirmations, c => publisher.settle(c.tag, c.multiple, c.outcome), failed),
+      )
       _ <- Resource.eval(
         F.blocking {
           channel.addConfirmListener(new ConfirmListener {
             def handleAck(tag: Long, multiple: Boolean): Unit =
-              settled(publisher.settle(tag, multiple, Right(())))
+              settled(AmqpBroker.Confirmation(tag, multiple, Right(())))
 
             def handleNack(tag: Long, multiple: Boolean): Unit =
-              settled(publisher.settle(tag, multiple, Left("the broker refused the publish")))
+              settled(AmqpBroker.Confirmation(tag, multiple, Left("the broker refused the publish")))
 
             /** A confirmation arriving as this channel closes has no publish left to wait on, rather than
               * raised out of a callback the client answers by closing the channel.
               */
-            private def settled(settle: F[Unit]): Unit =
-              try dispatcher.unsafeRunAndForget(settle)
+            private def settled(confirmation: AmqpBroker.Confirmation): Unit =
+              try dispatcher.unsafeRunAndForget(confirmations.offer(confirmation))
               catch {
                 case _: IllegalStateException => ()
               }
