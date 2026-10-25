@@ -76,8 +76,8 @@ final class AmqpRestartSuite extends AmqpSuite {
             running <- held
               .traverse(delivery =>
                 Semantics.settleWith(delivery, Handling.default)(_ =>
-                  IO.never[Settlement].onCancel(canceled.complete(()).void)
-                )
+                  IO.never[Settlement].onCancel(canceled.complete(()).void),
+                ),
               )
               .start
             _ <- IO.sleep(500.millis)
@@ -92,17 +92,20 @@ final class AmqpRestartSuite extends AmqpSuite {
   }
 
   test("a recovery is one condition on the events port and it ends after the window") {
-    AmqpTestSupport.broker(AmqpSettings.local(AmqpTestSupport.uri).withRecoveryWindow(25.seconds)).use { broker =>
-      for {
-        before <- broker.events.recovering
-        _ <- AmqpTestSupport.restartBroker
-        during <- (IO.sleep(250.millis) *> broker.events.recovering).iterateUntil(_.isDefined).timeout(120.seconds)
-        after <- (IO.sleep(500.millis) *> broker.events.recovering).iterateUntil(_.isEmpty).timeout(90.seconds)
-      } yield {
-        assertEquals(before, None)
-        assert(during.exists(_.contains("recovered")), during.toString)
-        assertEquals(after, None)
-      }
+    AmqpTestSupport.broker(AmqpSettings.local(AmqpTestSupport.uri).withRecoveryWindow(25.seconds)).use {
+      broker =>
+        for {
+          before <- broker.events.recovering
+          _ <- AmqpTestSupport.restartBroker
+          during <- (IO
+            .sleep(250.millis) *> broker.events.recovering).iterateUntil(_.isDefined).timeout(120.seconds)
+          after <- (IO
+            .sleep(500.millis) *> broker.events.recovering).iterateUntil(_.isEmpty).timeout(90.seconds)
+        } yield {
+          assertEquals(before, None)
+          assert(during.exists(_.contains("recovered")), during.toString)
+          assertEquals(after, None)
+        }
     }
   }
 }

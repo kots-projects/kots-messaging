@@ -11,8 +11,10 @@ final class AmqpConfirmSuite extends AmqpSuite {
   test("a confirmed publish returns the identity the consumer reads back") {
     val destination = queue("confirms")
     AmqpTestSupport.broker().use { broker =>
-      (broker.consumer(destination, AmqpTestSupport.settingsWithoutBackoff), broker.producer(destination))
-        .tupled
+      (
+        broker.consumer(destination, AmqpTestSupport.settingsWithoutBackoff),
+        broker.producer(destination),
+      ).tupled
         .use { case (consumer, producer) =>
           for {
             id <- producer.send(Message.of("body"))
@@ -26,37 +28,41 @@ final class AmqpConfirmSuite extends AmqpSuite {
   test("a publish to an undeclared destination is refused by default, not discarded") {
     val missing = queue("undeclared-default")
     AmqpTestSupport.broker(AmqpSettings.local(AmqpTestSupport.uri)).use { broker =>
-      broker.producer(missing).use(_.send(Message.of("body"))).attempt.map(result =>
-        assert(result.left.exists(_.isInstanceOf[MqError.Refused]), result.toString)
-      )
+      broker
+        .producer(missing)
+        .use(_.send(Message.of("body")))
+        .attempt
+        .map(result => assert(result.left.exists(_.isInstanceOf[MqError.Refused]), result.toString))
     }
   }
 
   test("a publish to an undeclared destination can be allowed to drop by a stated setting") {
     val missing = queue("undeclared-allowed")
     AmqpTestSupport.broker(AmqpSettings.local(AmqpTestSupport.uri).withMandatory(false)).use { broker =>
-      broker.producer(missing).use(_.send(Message.of("body"))).attempt.map(result =>
-        assert(result.isRight, result.toString)
-      )
+      broker
+        .producer(missing)
+        .use(_.send(Message.of("body")))
+        .attempt
+        .map(result => assert(result.isRight, result.toString))
     }
   }
 
   test("an unroutable mandatory publish fails the effect") {
     val missing = queue("never-declared")
-    AmqpTestSupport.broker(AmqpSettings.local(AmqpTestSupport.uri).withMandatory(true)).use {
-      broker =>
-        broker
-          .producer(missing)
-          .use(_.send(Message.of("body")))
-          .attempt
-          .map(result =>
+    AmqpTestSupport.broker(AmqpSettings.local(AmqpTestSupport.uri).withMandatory(true)).use { broker =>
+      broker
+        .producer(missing)
+        .use(_.send(Message.of("body")))
+        .attempt
+        .map(result =>
           assert(
             result.left.exists {
-              case refused: MqError.Refused => refused.cause.exists(_.isInstanceOf[AmqpPublishFailed.Unroutable])
-              case _                        => false
+              case refused: MqError.Refused =>
+                refused.cause.exists(_.isInstanceOf[AmqpPublishFailed.Unroutable])
+              case _ => false
             },
             result.toString,
-          )
+          ),
         )
     }
   }
@@ -75,16 +81,15 @@ final class AmqpPipelineSuite extends AmqpSuite {
       ).tupled.use { case (consumer, producer) =>
         for {
           _ <- producer.send(Message.of("warm"))
-          sequential <- IO.monotonic.flatMap(start =>
-            bodies.traverse(producer.send) *> IO.monotonic.map(_ - start)
-          )
+          sequential <- IO.monotonic
+            .flatMap(start => bodies.traverse(producer.send) *> IO.monotonic.map(_ - start))
           start <- IO.monotonic
           ids <- bodies.parTraverse(producer.send)
           overlapped <- IO.monotonic.map(_ - start)
           received <- CapabilityChecks.batchWithin(consumer, bodies.size * 2 + 1, 60.seconds)
           _ <- consumer.ackAll(received)
           _ <- IO.println(
-            s"${bodies.size} publishes: $overlapped overlapped, $sequential one at a time"
+            s"${bodies.size} publishes: $overlapped overlapped, $sequential one at a time",
           )
         } yield {
           assertEquals(ids.distinct.size, bodies.size)

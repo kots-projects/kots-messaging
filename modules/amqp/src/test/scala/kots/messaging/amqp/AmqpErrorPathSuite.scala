@@ -9,15 +9,19 @@ final class AmqpErrorPathSuite extends AmqpSuite {
 
   test("bad credentials are a refusal") {
     val wrong = AmqpTestSupport.uri.replace("guest:guest", "nobody:wrong")
-    AmqpTestSupport.broker(AmqpSettings.local(wrong)).use(_ => cats.effect.IO.unit).attempt.map(result =>
-      assert(result.left.exists(_.isInstanceOf[MqError.Refused]), result.toString)
-    )
+    AmqpTestSupport
+      .broker(AmqpSettings.local(wrong))
+      .use(_ => cats.effect.IO.unit)
+      .attempt
+      .map(result => assert(result.left.exists(_.isInstanceOf[MqError.Refused]), result.toString))
   }
 
   test("an unreachable broker is a hiccup") {
-    AmqpTestSupport.broker(AmqpSettings.local("amqp://guest:guest@127.0.0.1:1")).use(_ => cats.effect.IO.unit).attempt.map(result =>
-      assert(result.left.exists(_.isInstanceOf[MqError.Transient]), result.toString)
-    )
+    AmqpTestSupport
+      .broker(AmqpSettings.local("amqp://guest:guest@127.0.0.1:1"))
+      .use(_ => cats.effect.IO.unit)
+      .attempt
+      .map(result => assert(result.left.exists(_.isInstanceOf[MqError.Transient]), result.toString))
   }
 
   test("publishing to a deleted destination is a refusal") {
