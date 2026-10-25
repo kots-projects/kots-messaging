@@ -1,5 +1,6 @@
 package kots.messaging
 
+import cats.Monad
 import cats.effect.kernel.{Deferred, Ref, Resource, Temporal}
 import cats.effect.std.{Queue, Supervisor}
 import cats.syntax.all._
@@ -45,7 +46,7 @@ object BatchingProducer {
   private val closedFailure: SendFailure =
     SendFailure.of(new IllegalStateException("the producer is closed"))
 
-  private def closing[F[_]](pending: Ref[F, Pending[F]])(implicit F: Temporal[F]): F[Unit] =
+  private def closing[F[_]: Monad](pending: Ref[F, Pending[F]]): F[Unit] =
     pending
       .getAndUpdate(_.copy(closed = true))
       .flatMap(_.held.values.toList.traverse_(_.complete(Left(closedFailure)).void))

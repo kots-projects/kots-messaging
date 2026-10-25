@@ -1,6 +1,7 @@
 package kots.messaging.bench
 
-import cats.effect.kernel.Temporal
+import cats.Functor
+import cats.effect.kernel.{Clock, Concurrent, Temporal}
 import cats.effect.std.Queue
 import cats.syntax.all._
 import kots.messaging._
@@ -21,10 +22,10 @@ object Bench {
       viaBroker <- timed("mem", broker[F](messages))
     } yield List(viaQueue, viaBroker)
 
-  private def timed[F[_]](label: String, work: F[Unit])(implicit F: Temporal[F]): F[Timing] =
-    F.timed(work).map { case (elapsed, _) => Timing(label, elapsed) }
+  private def timed[F[_]: Clock: Functor](label: String, work: F[Unit]): F[Timing] =
+    Clock[F].timed(work).map { case (elapsed, _) => Timing(label, elapsed) }
 
-  private def bareQueue[F[_]](messages: Int)(implicit F: Temporal[F]): F[Unit] =
+  private def bareQueue[F[_]: Concurrent](messages: Int): F[Unit] =
     for {
       queue <- Queue.unbounded[F, String]
       _ <- List.range(0, messages).traverse_(index => queue.offer(s"body-$index"))
