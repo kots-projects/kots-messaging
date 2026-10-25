@@ -20,6 +20,10 @@ object MqStream {
       .evalTap(batch => F.sleep(idle).whenA(batch.isEmpty))
       .flatMap(Stream.emits)
 
+  /** Every delivery of a consumer that waits in `receive`, with no idle pause. */
+  def waiting[F[_], A](consumer: Consumer[F, A], chunkSize: Int): Stream[F, Delivery[F, A]] =
+    Stream.repeatEval(consumer.receiveBatch(chunkSize)).flatMap(Stream.emits)
+
   /** Every delivery until the destination is drained, then done. */
   def drain[F[_], A](
     consumer: Consumer[F, A],

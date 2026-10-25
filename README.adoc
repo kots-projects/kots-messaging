@@ -33,6 +33,11 @@ for {
 `ConsumerSettings` carries the lease, the attempt budget, the prefetch bound,
 the `Backoff` policy and an optional dead-letter destination.
 
+`MemBroker.waiting` makes `receive` wait for a message as the JMS and AMQP
+bindings do, woken by a send, a returned delivery, a delayed message coming
+due or an expired lease; `MemBroker.swept` returns expired leases on a timer.
+`MqStream.waiting` streams deliveries from such a consumer with no idle pause.
+
 A handler says what should happen to its message — `Settlement.Done`,
 `Retry`, `Release`, `Drop` or `DeadLetter` — and `Semantics.process` settles
 it, renewing the lease while the handler runs and bounding how long it may
