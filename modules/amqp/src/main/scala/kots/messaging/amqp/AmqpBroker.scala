@@ -128,11 +128,13 @@ object AmqpBroker {
       case Header.Whole(value)  => java.lang.Long.valueOf(value)
       case Header.Real(value)   => java.lang.Double.valueOf(value)
       case Header.Flag(value)   => java.lang.Boolean.valueOf(value)
+      case Header.Absent        => null
       case Header.Items(values) => new java.util.ArrayList[AnyRef](values.map(toWire).asJava)
     }
 
   private[amqp] def fromWire(value: Any): Header =
     value match {
+      case null                    => Header.Absent
       case flag: java.lang.Boolean => Header.Flag(flag)
       case whole @ (_: java.lang.Integer | _: java.lang.Long | _: java.lang.Short | _: java.lang.Byte) =>
         Header.Whole(whole.asInstanceOf[java.lang.Number].longValue)
