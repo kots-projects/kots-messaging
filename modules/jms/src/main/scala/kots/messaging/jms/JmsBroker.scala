@@ -178,6 +178,7 @@ private final class JmsBroker[F[_]](
       guard <- Resource.eval(Mutex[F])
       retryGuard <- Resource.eval(Mutex[F])
       inflight <- Resource.eval(F.ref(Set.empty[String]))
+      poisoned <- Resource.eval(F.ref(Option.empty[String]))
       receiving <- Resource.eval(Mutex[F])
       arrivals <- Resource.eval(Queue.bounded[F, JmsMessage](consumerSettings.prefetch max 1))
       dispatcher <- Dispatcher.sequential[F](await = false)
@@ -197,13 +198,20 @@ private final class JmsBroker[F[_]](
       def receiveBatch(max: Int): F[List[Delivery[F, Array[Byte]]]] =
         receiving.lock.surround(
           for {
+          earlier <- poisoned.getAndSet(None)
+          _ <- earlier.traverse_(kind => F.raiseError[Unit](MqError.Poison(kind)))
           held <- inflight.get
           room = math.max(0, math.min(max, consumerSettings.prefetch - held.size))
           messages <- poll(room, Nil)
           kept <- messages.traverseFilter(message =>
-            payloadOf(message).fold(_ => park(message).as(Option.empty[(JmsMessage, Array[Byte])]), body => F.pure(Option((message, body)))),
+            payloadOf(message).fold(
+              kind => park(message, kind).as(Option.empty[(JmsMessage, Array[Byte])]),
+              body => F.pure(Option((message, body))),
+            ),
           )
           _ <- inflight.update(_ ++ kept.map(_._1.getJMSMessageID))
+          now <- if (kept.isEmpty) poisoned.getAndSet(None) else F.pure(Option.empty[String])
+          _ <- now.traverse_(kind => F.raiseError[Unit](MqError.Poison(kind)))
         } yield kept.map { case (message, body) => delivered(message, body, destination, consumerSettings) }
         )
 
@@ -242,14 +250,18 @@ private final class JmsBroker[F[_]](
             case None => F.pure(taken)
           }
 
-      private def park(message: JmsMessage): F[Unit] =
-        consumerSettings.deadLetter.traverse_(parked =>
-          retryGuard.lock.surround(F.blocking {
-            val sender = retrySession.createProducer(retrySession.createQueue(parked.name))
-            try sender.send(message)
-            finally sender.close()
-          }),
-        ) *> F.blocking(message.acknowledge())
+      /** Parks an unreadable message, or keeps it and says so. */
+      private def park(message: JmsMessage, kind: String): F[Unit] =
+        consumerSettings.deadLetter match {
+          case Some(parked) =>
+            retryGuard.lock.surround(F.blocking {
+              val sender = retrySession.createProducer(retrySession.createQueue(parked.name))
+              try sender.send(message)
+              finally sender.close()
+            }) *> F.blocking(message.acknowledge())
+          case None =>
+            poisoned.set(Some(s"a $kind body cannot be read on ${destination.name}"))
+        }
 
       private def delivered(
         message: JmsMessage,

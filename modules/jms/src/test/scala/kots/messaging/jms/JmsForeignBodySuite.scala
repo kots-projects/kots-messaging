@@ -54,4 +54,37 @@ final class JmsForeignBodySuite extends CatsEffectSuite {
     }
   }
 
+  test("a map message with nowhere to park is a poison failure, and stays on the queue") {
+    val queue = JmsTestSupport.queue("foreign-kept")
+    for {
+      _ <- raw { session =>
+        val sender = session.createProducer(session.createQueue(queue.name))
+        val map = session.createMapMessage()
+        map.setString("kind", "map")
+        sender.send(map)
+        sender.send(session.createTextMessage("after"))
+      }
+      seen <- JmsTestSupport.broker(JmsTestSupport.activeMqFactory, JmsTestSupport.activeMqSettings).use { broker =>
+        broker.consumer(queue, JmsTestSupport.settingsWithoutBackoff).use { consumer =>
+          def until(tries: Int, seen: List[String]): IO[List[String]] =
+            consumer.receive.attempt.flatMap {
+              case Left(_: kots.messaging.MqError.Poison) => until(tries - 1, seen :+ "poison")
+              case Left(other)                            => IO.raiseError(other)
+              case Right(Some(delivery))                  =>
+                delivery.ack.as(seen :+ delivery.envelope.message.payload)
+              case Right(None) if tries > 1 => until(tries - 1, seen)
+              case Right(None)              => IO.pure(seen)
+            }
+          until(30, Nil)
+        }
+      }
+      kept <- raw { session =>
+        val reader = session.createConsumer(session.createQueue(queue.name))
+        Option(reader.receive(5000)).collect { case map: MapMessage => map.getString("kind") }
+      }
+    } yield {
+      assertEquals(seen, List("poison", "after"))
+      assertEquals(kept, Some("map"))
+    }
+  }
 }
