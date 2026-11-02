@@ -2,6 +2,7 @@ import Dependencies.*
 
 lazy val commonSettings = Seq(
   organization := "io.github.kots-projects.messaging",
+  licenses := List("LGPL-3.0-or-later" -> url("https://www.gnu.org/licenses/lgpl-3.0.html")),
   publishTo := Some(Registry.publishing("kots-messaging")),
   credentials ++= Registry.credentials,
   version := "0.3.2-SNAPSHOT",
