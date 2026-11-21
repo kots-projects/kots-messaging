@@ -50,6 +50,23 @@ final class RateLimitSuite extends CatsEffectSuite {
     )
   }
 
+  test("a batch larger than the burst is paced rather than hung") {
+    TestControl.executeEmbed(
+      endpoints { (producer, consumer) =>
+        for {
+          _ <- List.range(0, 6).traverse_(index => producer.send(Message.of(s"body-$index")))
+          paced <- RateLimit.tokenBucket(consumer, perSecond = 1.0, burst = 4)
+          start <- IO.monotonic
+          received <- paced.receiveBatch(6)
+          elapsed <- IO.monotonic.map(_ - start)
+        } yield {
+          assertEquals(received.size, 6)
+          assert(elapsed >= 2.seconds, s"six at one a second took $elapsed")
+        }
+      }
+    )
+  }
+
   test("pacing does not touch settlement") {
     TestControl.executeEmbed(
       endpoints { (producer, consumer) =>

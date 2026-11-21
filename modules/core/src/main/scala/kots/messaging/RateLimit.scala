@@ -19,10 +19,12 @@ object RateLimit {
 
       def acquire(permits: Int): F[Unit] =
         if (permits <= 0) F.unit
-        else
+        else {
+          val chunk = math.min(permits.toDouble, capacity).toInt
           F.monotonic
-            .flatMap(now => state.modify(refill(_, now, permits.toDouble, rate, capacity)))
-            .flatMap(wait => if (wait > Duration.Zero) F.sleep(wait) *> acquire(permits) else F.unit)
+            .flatMap(now => state.modify(refill(_, now, chunk.toDouble, rate, capacity)))
+            .flatMap(wait => if (wait > Duration.Zero) F.sleep(wait) *> acquire(permits) else acquire(permits - chunk))
+        }
 
       new Consumer[F, A] {
 
