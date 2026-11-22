@@ -23,6 +23,7 @@ object MemBroker {
   private[mem] final case class Leased[A](
     destination: Destination,
     envelope: Envelope[A],
+    messageExpiresAt: Option[FiniteDuration],
     expiresAt: FiniteDuration,
     settings: ConsumerSettings,
     holder: ConsumerId,
@@ -164,10 +165,12 @@ private final class MemBroker[F[_], A](
                   current.copy(leased = current.leased - taken.id),
                   lease.destination,
                   lease.envelope,
+                  lease.messageExpiresAt,
                   lease.settings,
                   now,
                   sample,
                 )
+
             }
           }
         } yield ()
@@ -179,7 +182,7 @@ private final class MemBroker[F[_], A](
               push(
                 current.copy(leased = current.leased - taken.id),
                 lease.destination,
-                Pending(lease.envelope, now, None),
+                Pending(lease.envelope, now, lease.messageExpiresAt),
               )
             )
           }
@@ -240,7 +243,7 @@ private final class MemBroker[F[_], A](
             val pending = queue(index)
             val token = accumulated.leases + 1L
             val lease =
-              Leased(destination, pending.envelope, now + settings.lease, settings, holder, token)
+              Leased(destination, pending.envelope, pending.expiresAt, now + settings.lease, settings, holder, token)
             loop(
               accumulated.copy(
                 ready = accumulated.ready.updated(destination, queue.patch(index, Vector.empty, 1)),
@@ -260,7 +263,7 @@ private final class MemBroker[F[_], A](
     val expired = current.leased.values.filter(_.expiresAt <= now).toList
     expired.foldLeft(current.copy(leased = current.leased -- expired.map(_.envelope.id))) {
       (acc, lease) =>
-        requeue(acc, lease.destination, lease.envelope, lease.settings, now, sample)
+        requeue(acc, lease.destination, lease.envelope, lease.messageExpiresAt, lease.settings, now, sample)
     }
   }
 
@@ -268,6 +271,7 @@ private final class MemBroker[F[_], A](
     current: State[A],
     destination: Destination,
     envelope: Envelope[A],
+    messageExpiresAt: Option[FiniteDuration],
     settings: ConsumerSettings,
     now: FiniteDuration,
     sample: Double,
@@ -284,7 +288,7 @@ private final class MemBroker[F[_], A](
         Pending(
           next,
           now + settings.backoff.delay(envelope.attempt, sample),
-          envelope.message.properties.expiry.map(after => now + after),
+          messageExpiresAt,
         ),
       )
     }
