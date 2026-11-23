@@ -56,4 +56,28 @@ final class KafkaOffsetSuite extends CatsEffectSuite {
       } yield assertEquals(after.map(_.envelope.message.payload), None)
     }
   }
+
+  test("a released delivery gives its prefetch slot back") {
+    val destination = KafkaTestSupport.topic("release")
+    KafkaTestSupport.broker("release").use { broker =>
+      for {
+        _ <- broker.producer(destination).use(_.send(Message.of("body")))
+        received <- broker.consumer(destination, settings.withPrefetch(1)).use { consumer =>
+          for {
+            first <- CapabilityChecks.receiveWithin(consumer, 30.seconds)
+            _ <- first.traverse_(_.release)
+            again <- CapabilityChecks.receiveWithin(consumer, 10.seconds)
+            _ <- again.traverse_(_.ack)
+          } yield again
+        }
+      } yield assertEquals(received.map(_.envelope.message.payload), Some("body"))
+    }
+  }
+
+  test("releasing an offset behind the settled one rewinds the commit position") {
+    val offsets = KafkaBroker.Offsets(Set(1L), Some(2L)).released(1L)
+    assertEquals(offsets.inflight, Set.empty[Long])
+    assertEquals(offsets.position, Some(1L))
+    assertEquals(KafkaBroker.Offsets(Set(0L), Some(2L)).released(0L).position, None)
+  }
 }

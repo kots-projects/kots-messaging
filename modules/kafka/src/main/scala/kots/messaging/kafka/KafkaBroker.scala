@@ -92,6 +92,16 @@ object KafkaBroker {
     def settle(offset: Long): Offsets =
       Offsets(inflight - offset, Some(settled.fold(offset)(_ max offset)))
 
+    def released(offset: Long): Offsets =
+      Offsets(
+        inflight - offset,
+        settled.flatMap(highest =>
+          if (highest < offset) Some(highest)
+          else if (offset == 0L) None
+          else Some(offset - 1L)
+        ),
+      )
+
     def position: Option[Long] =
       if (inflight.nonEmpty) Some(inflight.min) else settled.map(_ + 1L)
   }
@@ -310,7 +320,19 @@ private final class KafkaBroker[F[_]](
             _ <- guard.lock.surround(commit(List(record)))
           } yield ()
 
-        val release: F[Unit] = guard.lock.surround(buffered.update(record +: _))
+        val release: F[Unit] =
+          guard.lock.surround {
+            val partition = partitionOf(record)
+            for {
+              _ <- buffered.update(record +: _)
+              _ <- tracked.update(current =>
+                current.updated(
+                  partition,
+                  current.getOrElse(partition, Offsets.empty).released(record.offset),
+                )
+              )
+            } yield ()
+          }
 
         val deadLetter: F[Unit] =
           consumerSettings.deadLetter.traverse_(parked =>
