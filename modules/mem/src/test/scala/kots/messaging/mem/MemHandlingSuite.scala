@@ -128,4 +128,25 @@ final class MemHandlingSuite extends CatsEffectSuite {
       }
     )
   }
+
+  test("an expired ready message is dropped before a receive looks for deliveries") {
+    TestControl.executeEmbed(
+      MemBroker.create[IO, String](Entropy.const[IO](1.0)).flatMap { broker =>
+        (broker.producer(destination), broker.consumer(destination, settings)).tupled.use { case (producer, consumer) =>
+          for {
+            _ <- producer.send(Message.of("fleeting").withProperties(MessageProperties.default.withExpiry(1.second)))
+            _ <- IO.sleep(2.seconds)
+            delivered <- consumer.receive
+            depth <- broker.admin.depth(destination)
+            _ <- producer.send(Message.of("lasting"))
+            kept <- consumer.receive
+          } yield {
+            assertEquals(delivered, None)
+            assertEquals(depth, Some(0L))
+            assertEquals(kept.map(_.envelope.message.payload), Some("lasting"))
+          }
+        }
+      }
+    )
+  }
 }
