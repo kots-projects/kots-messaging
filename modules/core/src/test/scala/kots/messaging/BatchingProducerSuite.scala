@@ -2,6 +2,7 @@ package kots.messaging
 
 import cats.effect.IO
 import cats.effect.kernel.Ref
+import cats.effect.testkit.TestControl
 import cats.syntax.all._
 import munit.CatsEffectSuite
 
@@ -99,6 +100,47 @@ final class BatchingProducerSuite extends CatsEffectSuite {
       assertEquals(id, MessageId("body"))
       assertEquals(batches.size, 2)
     }
+  }
+
+  test("a canceled retry completes the send with a non-recoverable failure") {
+    val throttled = SendFailure("ThrottlingException", "slow down", recoverable = true)
+    val closed = SendFailure("ProducerClosed", "retry canceled", recoverable = false)
+    val retrySettings = settings.withBackoff(Backoff(1.second, 1.0, 1.second, 0.0)).withMaxAttempts(3)
+    TestControl.executeEmbed {
+      for {
+        failed <- IO.deferred[Unit]
+        release <- IO.deferred[Unit]
+        finished <- IO.deferred[List[Either[SendFailure, MessageId]]]
+        producer = new Producer[IO, String] {
+
+          def send(message: Message[String]): IO[MessageId] =
+            sendBatch(List(message)).flatMap(_.head.fold(failure => IO.raiseError(SendRefused(failure)), IO.pure))
+
+          def sendAfter(message: Message[String], delay: FiniteDuration): IO[MessageId] = send(message)
+
+          def sendBatch(messages: List[Message[String]]): IO[List[Either[SendFailure, MessageId]]] =
+            failed.complete(()) *> IO.pure(messages.map(_ => Left(throttled)))
+        }
+        _ <- (
+          BatchingProducer
+            .resource(producer, retrySettings, Entropy.const[IO](1.0))
+            .use { batching =>
+              for {
+                caller <- batching.sendBatch(List(Message.of("body"))).start
+                _ <- failed.get
+                _ <- release.get
+              } yield caller
+            }
+            .flatMap(_.joinWithNever)
+            .flatMap(finished.complete)
+        ).start
+        _ <- failed.get
+        _ <- IO.cede
+        _ <- IO.cede
+        _ <- release.complete(())
+        outcomes <- finished.get
+      } yield outcomes
+    }.map(outcomes => assertEquals(outcomes, List(Left(closed))))
   }
 
   test("a recoverable failure past the budget is reported") {

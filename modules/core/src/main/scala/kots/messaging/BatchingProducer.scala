@@ -2,6 +2,7 @@ package kots.messaging
 
 import cats.effect.kernel.{Deferred, Resource, Temporal}
 import cats.effect.std.{Queue, Supervisor}
+import cats.effect.syntax.all._
 import cats.syntax.all._
 
 import scala.concurrent.duration.{Duration, FiniteDuration}
@@ -98,12 +99,15 @@ object BatchingProducer {
         case Right(id) => entry.outcome.complete(Right(id)).void
         case Left(failure) if failure.recoverable && entry.attempt < settings.maxAttempts =>
           entropy.nextDouble.flatMap { sample =>
-            supervisor
-              .supervise(
-                F.sleep(settings.backoff.delay(entry.attempt, sample)) *>
-                  queue.offer(entry.copy(attempt = entry.attempt + 1))
-              )
-              .void
+            val retry =
+              (F.sleep(settings.backoff.delay(entry.attempt, sample)) *>
+                queue.offer(entry.copy(attempt = entry.attempt + 1)))
+                .onCancel {
+                  entry.outcome
+                    .complete(Left(SendFailure("ProducerClosed", "retry canceled", recoverable = false)))
+                    .void
+                }
+            supervisor.supervise(retry).void
           }
         case Left(failure) => entry.outcome.complete(Left(failure)).void
       }
